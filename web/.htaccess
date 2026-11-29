@@ -1,0 +1,14 @@
+# Serve WebAssembly with the correct MIME type.  Without this, Apache sends
+# mm2.wasm as application/octet-stream and the browser's streaming compile
+# (WebAssembly.instantiateStreaming) rejects it, so the page hangs on
+# "Loading engine...".  Requires mod_mime + AllowOverride FileInfo (or put the
+# AddType line directly in httpd.conf if .htaccess is disabled).
+AddType application/wasm .wasm
+AddType text/javascript .js
+
+# The build uses Asyncify (no pthreads/SharedArrayBuffer), so cross-origin
+# isolation (COOP/COEP) is NOT required.
+#
+# The page recognises ROMs with the engine's own check (port_rom_describe, a
+# CRC of the contents) and keeps them in the browser's IndexedDB; neither needs
+# a secure context, so plain HTTP works too.

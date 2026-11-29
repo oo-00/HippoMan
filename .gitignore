@@ -1,0 +1,5 @@
+build/
+*.nes
+*.pack
+__pycache__/
+*.o

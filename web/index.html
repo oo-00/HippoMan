@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hippo Man</title>
+<style>
+  body { background:#2288ff; color:#ddd; font-family:system-ui, sans-serif;
+         text-align:center; margin:0; padding:1rem; }
+  h1 { font-size:1.2rem; font-weight:600; }
+  #canvas { image-rendering: pixelated; background:#000; border:1px solid #333;
+            display:block; margin:1rem auto; width:512px; height:448px; max-width:100%; }
+  #panel { border:2px dashed #555; padding:1rem 1.5rem; max-width:640px;
+           margin:1rem auto; border-radius:8px; background:rgba(0,0,0,.15); }
+  #panel.drag { border-color:#fff; background:rgba(255,255,255,.12); }
+  #status { min-height:1.2em; font-weight:600; }
+  .ok   { color:#7d7; } .warn { color:#ec6; } .bad { color:#f77; }
+  #games { list-style:none; padding:0; margin:.6rem auto; max-width:460px; text-align:left;
+           font-size:.9rem; }
+  #games li { padding:2px 0; }
+  #games .tag { float:right; }
+  #log { font-size:.8rem; color:#cde; min-height:1em; white-space:pre-line; margin:.4rem 0; }
+  button { font-size:1rem; margin:.25rem; padding:.3rem .9rem; }
+  details { max-width:640px; margin:1rem auto; text-align:left; }
+  summary { cursor:pointer; color:#9cf; }
+  table { border-collapse:collapse; font-family:ui-monospace, monospace;
+          font-size:.68rem; margin-top:.5rem; width:100%; }
+  td, th { border:1px solid #333; padding:2px 6px; text-align:left; word-break:break-all; }
+  kbd { background:#333; border-radius:3px; padding:0 5px; }
+  code { color:#6cf; }
+</style>
+</head>
+<body>
+  <h1>Hippo Man — the NES Mega Man games 1–6, native C in your browser</h1>
+
+  <div id="panel">
+    <p><strong>Supply your own Mega Man ROMs</strong> — choose several at once, or drop them
+       (or a folder of them) anywhere on this page. Each file is recognised by its contents,
+       whatever it is called. They stay on your machine: nothing is uploaded anywhere, and
+       this browser keeps them (IndexedDB) so your next visit needs no loading.</p>
+    <p><input type="file" id="romFiles" accept=".nes" multiple disabled></p>
+    <ul id="games"></ul>
+    <p id="status">Loading engine…</p>
+    <div id="log"></div>
+    <button id="play" disabled>Play</button>
+    <button id="forget" disabled>Forget the stored ROMs</button>
+  </div>
+
+  <canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+
+  <p>Controls: <kbd>←↑↓→</kbd> D-pad · <kbd>Z</kbd> B · <kbd>X</kbd> A ·
+     <kbd>A</kbd> turbo-B · <kbd>Enter</kbd> Start · <kbd>R-Shift</kbd> Select</p>
+
+  <p style="font-size:.85rem;color:#aaa"><kbd>F1</kbd> or <kbd>Esc</kbd> opens
+     the settings menu — rebind any key or gamepad button, set the volume, load more ROMs
+     (<em>LOAD ROMS</em>: press <kbd>Enter</kbd> on <em>CHOOSE ROM FILES</em> or click the game
+     to open the file picker), quit. The game select has a <em>LOAD ROMS</em> row too, and a
+     greyed game there asks for its ROM. <kbd>-</kbd> / <kbd>=</kbd> / <kbd>M</kbd> adjust
+     volume and <kbd>H</kbd> toggles the overlay; all of those are rebindable too.
+     <kbd>F1</kbd> always opens the menu, whatever you bind. A gamepad is picked up
+     automatically. Your settings, your ROMs and your Mega Game progress are stored in this
+     browser only.</p>
+
+  <details>
+    <summary>Which ROMs work</summary>
+    <p style="font-size:.8rem;color:#aaa">The USA versions: <em>Mega Man</em>, <em>Mega Man 3</em>,
+       <em>4</em>, <em>5</em> and <em>6</em> (each checked by a CRC of its contents), and
+       <em>Mega Man 2</em> in any of these dumps (another US dump of it is accepted with a
+       warning). Any one of them starts the port; <em>Mega Man</em>, the Mega Game and the Boss
+       Gauntlet also need <em>Mega Man 2</em>, for now.</p>
+    <table id="knownTable"><thead><tr><th>Mega Man 2 dump</th><th>MD5</th><th>SHA-256</th></tr></thead>
+      <tbody></tbody></table>
+  </details>
+
+  <script>
+    /* The Mega Man 2 dumps the port has been verified with (for the table only:
+     * the engine itself recognises every ROM, port_rom_id.c). */
+    var KNOWN_MM2 = [
+      ["Mega Man 2 (USA) — reference", "8e4bc5b03ffbd4ef91400e92e50dd294",
+       "49136b412ff61beac6e40d0bbcd8691a39a50cd2744fdcdde3401eed53d71edf"],
+      ["Mega Man 2 (USA) — NES 2.0 header", "302761a666ac89c21f185052d02127d3",
+       "9f5fa21062933e89c4f923d7755b6df185b054e84d9b5a6ef54216ac4dd67070"],
+      ["MM2 variant", "98c71e794127b03c4f6c2ccca72cf9d3",
+       "62d2a246dbe0b05bc9b1dd46c8b634ed19f408a699de5faa22fbf9cbe7254af6"],
+      ["MM2 variant", "f3a298f68bd9717bb8a665351da96450",
+       "5c4097ea01a46e418cb523e9869cbaf02e5097b891d80ba273f8fff79d3243de"],
+      ["MM2 variant", "8d2bd80a536a628725f56de750fa3aa9",
+       "c3eb636aafc683616fede944e0365da7e69147edaa53608f3138aab19036fbe0"]
+    ];
+    (function fillTable() {
+      var tb = document.querySelector('#knownTable tbody');
+      KNOWN_MM2.forEach(function (k) {
+        var tr = document.createElement('tr');
+        k.forEach(function (c) { var td = document.createElement('td'); td.textContent = c; tr.appendChild(td); });
+        tb.appendChild(tr);
+      });
+    })();
+
+    var NAMES = { 1: 'Mega Man', 2: 'Mega Man II', 3: 'Mega Man III',
+                  4: 'Mega Man IV', 5: 'Mega Man V', 6: 'Mega Man VI' };
+    var MAX_ROM = 1024 * 1024;           /* the largest Mega Man is 512 KB + a header */
+
+    var runtimeReady = false, started = false;
+    var roms = {};                        /* game -> { bytes, name, what, verified, stored } */
+    var pendingDrops = {};                /* MEMFS path -> { bytes, name }: sent to the game */
+    var dropSeq = 0;
+    var statusEl = document.getElementById('status');
+    var logEl = document.getElementById('log');
+    var gamesEl = document.getElementById('games');
+    var fileInput = document.getElementById('romFiles');
+    var playBtn = document.getElementById('play');
+    var forgetBtn = document.getElementById('forget');
+    var panel = document.getElementById('panel');
+
+    function setStatus(cls, text) { statusEl.className = cls; statusEl.textContent = text; }
+    function log(lines) { logEl.textContent = lines.join('\n'); }
+
+    /* ── IndexedDB: the ROMs, stored in this browser only ─────────────────── */
+    var dbPromise = null;
+    function db() {
+      if (!dbPromise) {
+        dbPromise = new Promise(function (resolve, reject) {
+          if (!window.indexedDB) { reject(new Error('no IndexedDB')); return; }
+          var req = indexedDB.open('mm2port', 1);
+          req.onupgradeneeded = function () { req.result.createObjectStore('roms'); };
+          req.onsuccess = function () { resolve(req.result); };
+          req.onerror = function () { reject(req.error); };
+        });
+      }
+      return dbPromise;
+    }
+    function tx(mode, fn) {
+      return db().then(function (d) {
+        return new Promise(function (resolve, reject) {
+          var t = d.transaction('roms', mode), out = fn(t.objectStore('roms'));
+          t.oncomplete = function () { resolve(out && out.result); };
+          t.onerror = function () { reject(t.error); };
+          t.onabort = function () { reject(t.error); };
+        });
+      });
+    }
+    function storeRom(game, r) {
+      return tx('readwrite', function (s) { return s.put({ bytes: r.bytes, name: r.name }, game); })
+        .then(function () { r.stored = true; })
+        .catch(function (e) { r.stored = false; console.warn('ROM not stored:', e); });
+    }
+    function loadStored() {
+      var got = {};
+      return tx('readonly', function (s) {
+        var req = s.openCursor();
+        req.onsuccess = function () {
+          var c = req.result;
+          if (c) { got[c.key] = c.value; c.continue(); }
+        };
+        return req;
+      }).then(function () { return got; }).catch(function () { return {}; });
+    }
+    function clearStored() {
+      return tx('readwrite', function (s) { return s.clear(); }).catch(function () {});
+    }
+
+    /* ── Recognising a ROM: the engine's own rules (port_rom_describe) ─────── */
+    function identify(bytes) {
+      var s = Module.ccall('port_rom_describe', 'string', ['array', 'number'], [bytes, bytes.length]);
+      var m = /^(\d+) (\d+) (.*)$/.exec(s || '');
+      if (!m) { return { game: 0, verified: false, what: 'NOT RECOGNISED' }; }
+      return { game: +m[1], verified: m[2] === '1', what: m[3] };
+    }
+    function nice(what) {                 /* "MEGA MAN III (USA)" -> "Mega Man III (USA)" */
+      return what.toLowerCase().replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); })
+        .replace(/\b(Iii|Ii|Iv|Vi|Usa|Nes)\b/g, function (w) { return w.toUpperCase(); });
+    }
+
+    function render() {
+      var g, li, have = 0;
+      gamesEl.innerHTML = '';
+      for (g = 1; g <= 6; g++) {
+        var r = roms[g];
+        li = document.createElement('li');
+        li.textContent = NAMES[g];
+        var tag = document.createElement('span');
+        tag.className = 'tag ' + (r ? (r.verified ? 'ok' : 'warn') : '');
+        tag.textContent = r ? ('✓ ' + (r.verified ? '' : 'unverified dump, ') + (r.name || '') +
+                               (r.stored ? '' : ' (not stored)'))
+                            : (g === 2 ? 'missing — Mega Man, the Mega Game and the Boss Gauntlet need it too'
+                                       : 'missing');
+        li.appendChild(tag);
+        gamesEl.appendChild(li);
+        if (r) { have++; }
+      }
+      playBtn.disabled = !(runtimeReady && !started && have > 0);
+      playBtn.textContent = (roms[2] && !roms[2].verified) ? 'Play (unverified Mega Man II dump)' : 'Play';
+      forgetBtn.disabled = !runtimeReady;
+      if (!runtimeReady) { return; }
+      if (started) {
+        setStatus('ok', 'Running. Add ROMs any time: drop them here, or use LOAD ROMS in the game.');
+      } else if (have > 0) {
+        setStatus('ok', have + ' of 6 games recognised — press Play (or Enter).');
+      } else {
+        setStatus('', 'Choose your ROM files (several at once), or drop them on the page.');
+      }
+    }
+
+    /* ── Taking files: before the game, here; after, the game's LOAD ROMS ──── */
+    async function takeFiles(files) {
+      var lines = [], i;
+      if (!runtimeReady) { setStatus('warn', 'Engine still loading…'); return; }
+      for (i = 0; i < files.length; i++) {
+        var f = files[i], bytes;
+        if (f.size > MAX_ROM) { lines.push('✗ ' + f.name + ': too big for an NES ROM'); continue; }
+        try { bytes = new Uint8Array(await f.arrayBuffer()); }
+        catch (e) { lines.push('✗ ' + f.name + ': cannot read it'); continue; }
+        if (started) {                    /* to the game: it identifies it and says so */
+          var p = '/drop/' + (dropSeq++) + '.nes';
+          try { Module.FS.mkdir('/drop'); } catch (e) { /* already there */ }
+          Module.FS.writeFile(p, bytes);
+          pendingDrops[p] = { bytes: bytes, name: f.name };
+          Module.mmRomQueue.push(p);
+          lines.push('→ ' + f.name + ': sent to the game');
+          continue;
+        }
+        var id = identify(bytes);
+        if (!id.game) { lines.push('✗ ' + f.name + ': ' + nice(id.what)); continue; }
+        var r = { bytes: bytes, name: f.name, what: id.what, verified: id.verified, stored: false };
+        roms[id.game] = r;
+        await storeRom(id.game, r);
+        lines.push('✓ ' + f.name + ': ' + nice(id.what));
+      }
+      log(lines);
+      render();
+    }
+
+    /* A folder dropped: its files, one level down. */
+    function folderFiles(entry) {
+      return new Promise(function (resolve) {
+        var out = [], reader = entry.createReader();
+        (function more() {
+          reader.readEntries(function (es) {
+            if (!es.length) {
+              Promise.all(out).then(function (fs) { resolve(fs.filter(Boolean)); });
+              return;
+            }
+            es.forEach(function (e) {
+              if (e.isFile) {
+                out.push(new Promise(function (res) { e.file(res, function () { res(null); }); }));
+              }
+            });
+            more();
+          }, function () { resolve([]); });
+        })();
+      });
+    }
+
+    /* The game's side (sdl_rom_loader.c): it took a file the page sent it. */
+    function gameIdentified(path, game) {
+      var d = pendingDrops[path];
+      delete pendingDrops[path];
+      if (!d || !(game >= 1 && game <= 6)) { return; }
+      var r = { bytes: d.bytes, name: d.name, what: NAMES[game], verified: true, stored: false };
+      roms[game] = r;
+      storeRom(game, r).then(render);
+    }
+
+    async function forget() {
+      await clearStored();
+      Object.keys(roms).forEach(function (g) { roms[g].stored = false; });
+      if (!started) { roms = {}; }
+      log([started ? 'Forgot the stored ROMs. The games loaded now stay until the page closes.'
+                   : 'Forgot the stored ROMs.']);
+      render();
+    }
+
+    function boot() {
+      if (!runtimeReady || started || !Object.keys(roms).length) { return; }
+      try {
+        Object.keys(roms).forEach(function (g) {   /* MEMFS, in-browser only */
+          Module.FS.writeFile('/mm' + g + '.nes', roms[g].bytes);
+        });
+      } catch (e) { setStatus('bad', 'Filesystem error: ' + e); return; }
+      started = true;
+      log([]);
+      render();
+      Module.canvas.focus();
+      /* every recognised ROM on the command line: the engine identifies
+       * each by its content (sdl_main.c), MM2 no longer required */
+      Module.callMain(Object.keys(roms).map(function (g) { return '/mm' + g + '.nes'; }));
+    }
+
+    var Module = {
+      canvas: document.getElementById('canvas'),
+      arguments: [],
+      print:    function (t) { console.log(t); },
+      printErr: function (t) { console.error(t); },
+      /* the game's LOAD ROMS (sdl_rom_loader.c) */
+      mmRomQueue: [],                     /* MEMFS paths for the game to take */
+      mmRomPickArmed: false,              /* its cursor is on a row that picks files */
+      mmRomIdentified: gameIdentified,
+      mmForgetRoms: function () { forget(); },
+      onRuntimeInitialized: function () {
+        runtimeReady = true;
+        fileInput.disabled = false;
+        loadStored().then(function (stored) {
+          Object.keys(stored).forEach(function (k) {
+            var v = stored[k], bytes = new Uint8Array(v.bytes), id = identify(bytes);
+            if (id.game >= 1 && id.game <= 6 && !roms[id.game]) {
+              roms[id.game] = { bytes: bytes, name: v.name, what: id.what, verified: id.verified, stored: true };
+            }
+          });
+          if (Object.keys(stored).length) { log(['Your ROMs are remembered from your last visit.']); }
+          render();
+        });
+      },
+      onAbort: function (what) { setStatus('bad', 'Engine failed to load: ' + what); }
+    };
+
+    fileInput.addEventListener('change', function () {
+      var fs = Array.prototype.slice.call(fileInput.files || []);
+      fileInput.value = '';               /* the same file can be chosen again */
+      takeFiles(fs);
+    });
+    playBtn.addEventListener('click', boot);
+    forgetBtn.addEventListener('click', forget);
+
+    /* Drag and drop, anywhere on the page, files or a folder. */
+    window.addEventListener('dragover', function (e) {
+      e.preventDefault();
+      if (e.dataTransfer) { e.dataTransfer.dropEffect = 'copy'; }
+      panel.classList.add('drag');
+    });
+    window.addEventListener('dragleave', function (e) {
+      if (e.target === document.documentElement || e.clientX <= 0 || e.clientY <= 0) { panel.classList.remove('drag'); }
+    });
+    window.addEventListener('drop', async function (e) {
+      var files = [], folders = [], i, items = e.dataTransfer ? e.dataTransfer.items : null;
+      e.preventDefault();
+      panel.classList.remove('drag');
+      /* Everything off the DataTransfer first: its items are gone once this
+       * handler awaits anything. */
+      if (items && items.length && items[0].webkitGetAsEntry) {
+        for (i = 0; i < items.length; i++) {
+          var en = items[i].kind === 'file' ? items[i].webkitGetAsEntry() : null;
+          if (en && en.isDirectory) { folders.push(en); }
+          else if (items[i].kind === 'file') { files.push(items[i].getAsFile()); }
+        }
+      } else if (e.dataTransfer) {
+        files = Array.prototype.slice.call(e.dataTransfer.files);
+      }
+      for (i = 0; i < folders.length; i++) { files = files.concat(await folderFiles(folders[i])); }
+      takeFiles(files.filter(Boolean));
+    });
+
+    /* The game's LOAD ROMS opens the browser's file picker.  A browser opens
+     * one only inside a user's own gesture, so the page does it here, in the
+     * key's (or the click's) event, when the game says its cursor is on a row
+     * that picks files; the game only says "choose the files".  (A gamepad
+     * press is no such gesture: the game asks for Enter or a click then.) */
+    window.addEventListener('keydown', function (e) {
+      if (started && Module.mmRomPickArmed && !e.repeat &&
+          (e.key === 'Enter' || e.key === ' ' || e.code === 'NumpadEnter')) {
+        fileInput.click();
+      }
+      if (!started && e.key === 'Enter' && !playBtn.disabled &&
+          document.activeElement !== fileInput && document.activeElement !== forgetBtn) {
+        e.preventDefault();
+        boot();
+      }
+    }, true);
+    Module.canvas.addEventListener('pointerdown', function () {
+      if (started && Module.mmRomPickArmed) { fileInput.click(); }
+    });
+
+    // Keep arrow keys / space from scrolling the page during play, and F1 from
+    // opening the browser's help window now that the game uses it for settings.
+    window.addEventListener('keydown', function (e) {
+      if ([32, 37, 38, 39, 40, 112].indexOf(e.keyCode) > -1) { e.preventDefault(); }
+    }, false);
+
+    render();
+
+    // Watchdog: if the wasm runtime never initialises, the server is most likely
+    // not serving .wasm as application/wasm (Emscripten's streaming compile then
+    // fails).  Surface that instead of a perpetual "Loading engine…".
+    setTimeout(function () {
+      if (!runtimeReady) {
+        setStatus('warn', 'Engine still loading — if this persists, your web server is probably ' +
+          'not serving .wasm as application/wasm. Check the browser console / network tab.');
+      }
+    }, 10000);
+  </script>
+  <script src="mm2.js"></script>
+</body>
+</html>

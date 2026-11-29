@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Hippo Man
+Comment=Native C port of the NES Mega Man games (bring your own ROMs)
+Exec=hippoman %F
+Icon=hippoman
+Categories=Game;ActionGame;
+Terminal=false
+MimeType=application/x-nes-rom;

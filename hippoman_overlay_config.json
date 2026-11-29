@@ -1,0 +1,128 @@
+{
+  "0x01": {
+    "image": "normal",
+    "scale": 0.65,
+    "dx": 1.6,
+    "dy": 5.4,
+    "symmetric": false
+  },
+  "0x02": {
+    "image": "normal",
+    "scale": 0.65,
+    "dx": 1.4,
+    "dy": 5.4,
+    "symmetric": false
+  },
+  "0x03": {
+    "image": "normal",
+    "scale": 0.65,
+    "dx": 1.4,
+    "dy": 4.4,
+    "symmetric": false
+  },
+  "0x04": {
+    "image": "normal",
+    "scale": 0.65,
+    "dx": 1.7,
+    "dy": 4.4,
+    "symmetric": false
+  },
+  "0x05": {
+    "image": "blink",
+    "scale": 0.65,
+    "dx": 1.7,
+    "dy": 4.4,
+    "symmetric": false
+  },
+  "0x06": {
+    "image": "normal",
+    "scale": 0.65,
+    "dx": 1.7,
+    "dy": 4.4,
+    "symmetric": false
+  },
+  "0x07": {
+    "image": "hurt",
+    "scale": 0.65,
+    "dx": 1.8,
+    "dy": 4.4,
+    "symmetric": false
+  },
+  "0x08": {
+    "image": "jumping",
+    "scale": 0.65,
+    "dx": 1.7,
+    "dy": 4.4,
+    "symmetric": false
+  },
+  "0x09": {
+    "image": "normal",
+    "scale": 0.65,
+    "dx": 5.7,
+    "dy": 4.4,
+    "symmetric": false
+  },
+  "0x0A": {
+    "image": "normal",
+    "scale": 0.65,
+    "dx": 2,
+    "dy": 6,
+    "symmetric": false
+  },
+  "0x0B": {
+    "image": "runframe",
+    "scale": 0.63,
+    "dx": 2.3,
+    "dy": 5.2,
+    "symmetric": false
+  },
+  "0x0C": {
+    "image": "normal",
+    "scale": 0.63,
+    "dx": 2,
+    "dy": 3.8,
+    "symmetric": false
+  },
+  "0x14": {
+    "image": "jumping",
+    "scale": 0.65,
+    "dx": 1.8,
+    "dy": 4.4,
+    "symmetric": false
+  },
+  "0x15": {
+    "image": "back",
+    "scale": 0.55,
+    "dx": -1,
+    "dy": 3,
+    "symmetric": true
+  },
+  "0x16": {
+    "image": "back",
+    "scale": 0.55,
+    "dx": 0,
+    "dy": 3,
+    "symmetric": true
+  },
+  "0x17": {
+    "image": "none",
+    "scale": 0.65,
+    "dx": 1,
+    "dy": 4,
+    "symmetric": false
+  },
+  "0x18": {
+    "image": "none",
+    "scale": 0.65,
+    "dx": 1,
+    "dy": 4,
+    "symmetric": false
+  },
+  "0x19": {
+    "image": "laddershoot",
+    "scale": 0.64,
+    "dx": 2,
+    "dy": 4,
+    "symmetric": false
+  }
+}

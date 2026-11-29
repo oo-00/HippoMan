@@ -1,0 +1,131 @@
+# Builds every package on each push; on a version tag (v0.1.0, ...) also
+# publishes a GitHub Release with them attached and deploys the browser build
+# to GitHub Pages (Settings -> Pages -> Source: GitHub Actions, once).
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SDL2_VERSION: 2.30.10
+  EMSDK_VERSION: 6.0.9
+  LLVM_MINGW: '20261117'
+
+jobs:
+  linux:
+    # The AppImage runs on this glibc and anything newer: build on the oldest
+    # Ubuntu GitHub still offers.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libsdl2-dev libfuse2 file
+      - name: Build
+        run: make -j"$(nproc)"
+      - name: AppImage
+        run: |
+          curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          make appimage APPIMAGETOOL="$PWD/appimagetool"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: build/HippoMan-x86_64.AppImage
+
+  windows:
+    # Cross-compiled with llvm-mingw (UCRT: Windows 10 and later); SDL2.dll
+    # ships next to the .exe.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies
+        run: |
+          curl -fsSL https://github.com/mstorsjo/llvm-mingw/releases/download/${LLVM_MINGW}/llvm-mingw-${LLVM_MINGW}-ucrt-ubuntu-22.04-x86_64.tar.xz | tar xJ
+          curl -fsSL https://github.com/libsdl-org/SDL/releases/download/release-${SDL2_VERSION}/SDL2-devel-${SDL2_VERSION}-mingw.tar.gz | tar xz
+      - name: Build
+        run: |
+          make windows WIN_CC="$PWD/llvm-mingw-${LLVM_MINGW}-ucrt-ubuntu-22.04-x86_64/bin/x86_64-w64-mingw32-gcc" \
+              SDL2_MINGW="$PWD/SDL2-${SDL2_VERSION}/x86_64-w64-mingw32"
+          cd build/windows && zip -r ../HippoMan-windows-x64.zip HippoMan
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: build/HippoMan-windows-x64.zip
+
+  web:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Emscripten
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$HOME/emsdk"
+          "$HOME/emsdk/emsdk" install "$EMSDK_VERSION"
+          "$HOME/emsdk/emsdk" activate "$EMSDK_VERSION"
+      - name: Build
+        run: |
+          source "$HOME/emsdk/emsdk_env.sh"
+          make wasm
+          cd build/web && zip -r ../HippoMan-web.zip .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: build/HippoMan-web.zip
+      - uses: actions/upload-pages-artifact@v3
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          path: build/web
+
+  source:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Archive
+        run: |
+          name="hippoman-${GITHUB_REF_NAME//\//-}-src"
+          git archive --format=tar.gz --prefix="$name/" -o "$name.tar.gz" HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source
+          path: '*-src.tar.gz'
+
+  pages:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: web
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows, web, source]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+              --repo "$GITHUB_REPOSITORY" --title "Hippo Man $GITHUB_REF_NAME" \
+              --generate-notes --prerelease

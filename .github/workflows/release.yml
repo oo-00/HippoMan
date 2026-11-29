@@ -126,6 +126,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          rm -f dist/artifact.tar   # the Pages bundle, not a download
           gh release create "$GITHUB_REF_NAME" dist/* \
               --repo "$GITHUB_REPOSITORY" --title "Hippo Man $GITHUB_REF_NAME" \
               --generate-notes --prerelease

@@ -11,6 +11,9 @@ you play it with your own ROM files.
 
 Supported: the USA (NTSC) releases of Mega Man 1-6.  Files are recognised by
 their contents, so the file names don't matter.  Any one game is enough.
+The game's data is looked for anywhere in the file, so most copies work
+(another header, a trainer, an overdump, reordered banks); one that differs a
+little loads as a "close match" and may show the odd difference.
 
 Controls (keyboard, all rebindable in the settings menu):
   Arrows        move              Enter        start
@@ -19,6 +22,9 @@ Controls (keyboard, all rebindable in the settings menu):
   F1 or Esc     settings menu     H            hippo on/off
   F             sprite flicker    M  - =       mute, volume
 Game controllers work too.
+
+Window too big or too small?  Settings menu (F1) -> MAIN SETTINGS ->
+WINDOW SIZE (1x to 8x) or FULLSCREEN.  The window can also be resized.
 
 Settings and remembered ROM locations live in
   Windows: %APPDATA%\mm2port\        Linux: ~/.config/mm2port/

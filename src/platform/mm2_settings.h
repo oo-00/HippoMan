@@ -77,6 +77,8 @@ typedef struct {
     int16_t dir;
 } MM2Bind;
 
+#define MM2_WINDOW_SCALE_MAX 8
+
 #define MM2_ROM_SLOTS    7        /* rom_path[1..6]: MM1..MM6 */
 #define MM2_ROM_PATH_MAX 1024
 
@@ -100,6 +102,11 @@ typedef struct {
     int     hippo;       /* nonzero = the hippo head over Mega Man's
                           * (hippoman_overlay.h); display-only, on by
                           * default */
+    int     window_scale; /* the window: 0 = AUTO (the largest whole
+                           * multiple of 256x224 that fits the screen), or
+                           * 1..MM2_WINDOW_SCALE_MAX times; desktop only */
+    int     fullscreen;  /* nonzero = fullscreen (the desktop's mode, the
+                          * picture letterboxed); desktop only */
     /* The games' ROM files as the player last loaded them from the LOAD ROMS
      * screen or a drop (sdl_rom_loader.h), [1..6] = MM1..MM6, and the folder
      * its browser was last in.  "" = none.  Absolute paths; the next launch
@@ -160,6 +167,17 @@ void mm2_settings_bind(MM2Settings *s, MM2Action a, const MM2Bind *b);
 /* True when this binding should be read given the current pad-direction source
  * (always true for keyboard bindings and for non-direction actions). */
 int  mm2_bind_enabled(const MM2Settings *s, MM2Action a, const MM2Bind *b);
+
+/* The game window as the settings ask for it: the scale window_scale gives
+ * (AUTO: the largest whole multiple of 256x224 that fits the display's
+ * usable area, at least 1, at most 4 -- a big window on a big screen, never one
+ * bigger than the screen), and the SDL_CreateWindow flags (resizable;
+ * fullscreen-desktop when asked).  Needs SDL's video subsystem up.  The
+ * browser build's canvas is the page's business: 3x, no flags. */
+void mm2_window_geometry(const MM2Settings *s, int *w, int *h, Uint32 *flags);
+/* The same applied to an open window (the settings menu's WINDOW SIZE and
+ * FULLSCREEN), re-centred.  No-op in the browser build. */
+void mm2_window_apply(SDL_Window *win, const MM2Settings *s);
 
 /* "D-PAD", "STICK", "BOTH". */
 const char *mm2_dir_source_name(int src);

@@ -9,7 +9,7 @@
          text-align:center; margin:0; padding:1rem; }
   h1 { font-size:1.2rem; font-weight:600; }
   #canvas { image-rendering: pixelated; background:#000; border:1px solid #333;
-            display:block; margin:1rem auto; width:512px; height:448px; max-width:100%; }
+            display:block; margin:1rem auto; width:512px; max-width:100%; height:auto; aspect-ratio:256/224; }
   #panel { border:2px dashed #555; padding:1rem 1.5rem; max-width:640px;
            margin:1rem auto; border-radius:8px; background:rgba(0,0,0,.15); }
   #panel.drag { border-color:#fff; background:rgba(255,255,255,.12); }
@@ -63,11 +63,11 @@
 
   <details>
     <summary>Which ROMs work</summary>
-    <p style="font-size:.8rem;color:#aaa">The USA versions: <em>Mega Man</em>, <em>Mega Man 3</em>,
-       <em>4</em>, <em>5</em> and <em>6</em> (each checked by a CRC of its contents), and
-       <em>Mega Man 2</em> in any of these dumps (another US dump of it is accepted with a
-       warning). Any one of them starts the port; <em>Mega Man</em>, the Mega Game and the Boss
-       Gauntlet also need <em>Mega Man 2</em>, for now.</p>
+    <p style="font-size:.8rem;color:#aaa">The USA versions of <em>Mega Man</em> 1 to 6. A ROM is
+       recognised by what is in it, not its name: the port looks for each game's data anywhere in
+       the file, so copies with another header, a trainer, extra or reordered banks, or no header
+       still work. A copy that differs a little (another revision or re-release) is accepted as a
+       <em>close match</em> and may show the odd difference. Any one game is enough to start.</p>
     <table id="knownTable"><thead><tr><th>Mega Man 2 dump</th><th>MD5</th><th>SHA-256</th></tr></thead>
       <tbody></tbody></table>
   </details>
@@ -180,7 +180,7 @@
         li.textContent = NAMES[g];
         var tag = document.createElement('span');
         tag.className = 'tag ' + (r ? (r.verified ? 'ok' : 'warn') : '');
-        tag.textContent = r ? ('✓ ' + (r.verified ? '' : 'unverified dump, ') + (r.name || '') +
+        tag.textContent = r ? ('✓ ' + (r.verified ? '' : 'close match, ') + (r.name || '') +
                                (r.stored ? '' : ' (not stored)'))
                             : (g === 2 ? 'missing — Mega Man, the Mega Game and the Boss Gauntlet need it too'
                                        : 'missing');
@@ -189,7 +189,7 @@
         if (r) { have++; }
       }
       playBtn.disabled = !(runtimeReady && !started && have > 0);
-      playBtn.textContent = (roms[2] && !roms[2].verified) ? 'Play (unverified Mega Man II dump)' : 'Play';
+      playBtn.textContent = 'Play';
       forgetBtn.disabled = !runtimeReady;
       if (!runtimeReady) { return; }
       if (started) {

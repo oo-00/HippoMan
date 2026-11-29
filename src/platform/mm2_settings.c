@@ -56,6 +56,8 @@ void mm2_settings_defaults(MM2Settings *s)
     s->last_game = 1;          /* PORT_GAME_MM2 */
     s->crt = 0;
     s->hippo = 1;
+    s->window_scale = 0;       /* AUTO */
+    s->fullscreen = 0;
 
     /* The layout the port shipped with, now merely the starting point. */
     bind_key(s, MM2_ACT_UP,      SDL_SCANCODE_UP);
@@ -459,12 +461,13 @@ static void settings_to_text(const MM2Settings *s, char *out, size_t out_len)
              "# mm2port settings\n"
              "# Edited in-game with F1; hand-edits are read back verbatim.\n"
              "format=2\n"
-             "volume=%d\nmute=%d\npad_dirs=%s\nno_sprite_limit=%d\nlast_game=%d\ncrt=%d\nhippo=%d\n",
+             "volume=%d\nmute=%d\npad_dirs=%s\nno_sprite_limit=%d\nlast_game=%d\ncrt=%d\nhippo=%d\n"
+             "window_scale=%d\nfullscreen=%d\n",
              s->volume, s->muted ? 1 : 0,
              (s->pad_dirs == MM2_DIRS_DPAD) ? "dpad" :
              (s->pad_dirs == MM2_DIRS_STICK) ? "stick" : "both",
              s->no_sprite_limit ? 1 : 0, s->last_game, s->crt ? 1 : 0,
-             s->hippo ? 1 : 0);
+             s->hippo ? 1 : 0, s->window_scale, s->fullscreen ? 1 : 0);
 
     for (a = 0; a < MM2_ACT_COUNT; a++) {
         snprintf(line, sizeof(line), "%s=", k_action_keys[a]);
@@ -557,6 +560,12 @@ static void settings_from_text(MM2Settings *s, const char *text)
         if (strcmp(line, "last_game") == 0) { s->last_game = atoi(eq + 1); continue; }
         if (strcmp(line, "crt") == 0) { s->crt = (atoi(eq + 1) != 0); continue; }
         if (strcmp(line, "hippo") == 0) { s->hippo = (atoi(eq + 1) != 0); continue; }
+        if (strcmp(line, "window_scale") == 0) {
+            int v = atoi(eq + 1);
+            s->window_scale = (v < 0 || v > MM2_WINDOW_SCALE_MAX) ? 0 : v;
+            continue;
+        }
+        if (strcmp(line, "fullscreen") == 0) { s->fullscreen = (atoi(eq + 1) != 0); continue; }
         if (strcmp(line, "pad_dirs") == 0) {
             if      (strcmp(eq + 1, "dpad")  == 0) { s->pad_dirs = MM2_DIRS_DPAD; }
             else if (strcmp(eq + 1, "stick") == 0) { s->pad_dirs = MM2_DIRS_STICK; }
@@ -745,4 +754,62 @@ int mm2_settings_save(const MM2Settings *s)
     if (s == NULL) { return 0; }
     settings_to_text(s, text, sizeof(text));
     return store_write(text);
+}
+
+/* ── The window ───────────────────────────────────────────────────────────── */
+
+#define MM2_WIN_BASE_W 256
+#define MM2_WIN_BASE_H 224
+#define MM2_WIN_AUTO_MAX 4
+
+static int mm2_window_auto_scale(void)
+{
+    SDL_Rect r;
+    int      sx, sy, sc;
+    if (SDL_GetDisplayUsableBounds(0, &r) != 0 || r.w <= 0 || r.h <= 0) { return 3; }
+    /* Leave room for the title bar and the frame: the usable bounds already
+     * leave out the taskbar/panel, not the window's decorations. */
+    sx = r.w / MM2_WIN_BASE_W;
+    sy = (r.h - 48) / MM2_WIN_BASE_H;
+    sc = (sx < sy) ? sx : sy;
+    if (sc > MM2_WIN_AUTO_MAX) { sc = MM2_WIN_AUTO_MAX; }
+    return (sc < 1) ? 1 : sc;
+}
+
+void mm2_window_geometry(const MM2Settings *s, int *w, int *h, Uint32 *flags)
+{
+#ifdef __EMSCRIPTEN__
+    (void)s;
+    *w = MM2_WIN_BASE_W * 3;
+    *h = MM2_WIN_BASE_H * 3;
+    *flags = SDL_WINDOW_SHOWN;
+#else
+    int sc = (s != NULL) ? s->window_scale : 0;
+    const char *env = getenv("MM2_WINDOW_SCALE");     /* a run's override (tests, scripts) */
+    if (env != NULL && env[0] != '\0') { sc = atoi(env); }
+    if (sc <= 0 || sc > MM2_WINDOW_SCALE_MAX) { sc = mm2_window_auto_scale(); }
+    *w = MM2_WIN_BASE_W * sc;
+    *h = MM2_WIN_BASE_H * sc;
+    *flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE;
+    if (s != NULL && s->fullscreen) { *flags |= SDL_WINDOW_FULLSCREEN_DESKTOP; }
+#endif
+}
+
+void mm2_window_apply(SDL_Window *win, const MM2Settings *s)
+{
+#ifdef __EMSCRIPTEN__
+    (void)win; (void)s;
+#else
+    int    w, h;
+    Uint32 flags;
+    if (win == NULL) { return; }
+    mm2_window_geometry(s, &w, &h, &flags);
+    if (flags & SDL_WINDOW_FULLSCREEN_DESKTOP) {
+        SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN_DESKTOP);
+        return;
+    }
+    SDL_SetWindowFullscreen(win, 0);
+    SDL_SetWindowSize(win, w, h);
+    SDL_SetWindowPosition(win, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+#endif
 }

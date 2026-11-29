@@ -16,6 +16,13 @@ static uint32_t mm3_crc32(const uint8_t *p, size_t n)
     return ~c;
 }
 
+int (*mm3_rom_accept)(int game, const uint8_t *body, size_t n);
+
+static int body_ok(int game, const uint8_t *body, size_t n, uint32_t want)
+{
+    return mm3_crc32(body, n) == want || (mm3_rom_accept != NULL && mm3_rom_accept(game, body, n));
+}
+
 int mm3_rom_bind(Mm3Rom *rom, const uint8_t *ines, size_t len, char *err, size_t err_len)
 {
     unsigned mapper;
@@ -32,7 +39,7 @@ int mm3_rom_bind(Mm3Rom *rom, const uint8_t *ines, size_t len, char *err, size_t
         return -1;
     }
     crc = mm3_crc32(ines + 16, MM3_PRG_SIZE + MM3_CHR_SIZE);
-    if (crc != MM3_BODY_CRC32) {
+    if (crc != MM3_BODY_CRC32 && !body_ok(3, ines + 16, MM3_PRG_SIZE + MM3_CHR_SIZE, MM3_BODY_CRC32)) {
         snprintf(err, err_len, "not Mega Man III (U) [!] (CRC32 %08X, expected %08X)",
                  (unsigned)crc, (unsigned)MM3_BODY_CRC32);
         return -1;
@@ -79,7 +86,7 @@ int mm3_rom_bind_game(Mm3Rom *rom, int game, const uint8_t *ines, size_t len, ch
         return -1;
     }
     crc = mm3_crc32(ines + 16, prg + chr);
-    if (crc != k_games[game].crc) {
+    if (crc != k_games[game].crc && !body_ok(game, ines + 16, prg + chr, k_games[game].crc)) {
         snprintf(err, err_len, "not %s (CRC32 %08X, expected %08X)", k_games[game].name,
                  (unsigned)crc, (unsigned)k_games[game].crc);
         return -1;
@@ -101,7 +108,7 @@ int mm3_rom_which_game(const uint8_t *ines, size_t len)
     for (g = 3; g <= 6; ++g) {
         size_t body = (size_t)k_games[g].prg16 * 0x4000u + (size_t)k_games[g].chr8 * 0x2000u;
         if (ines[4] == k_games[g].prg16 && ines[5] == k_games[g].chr8 && len >= 16u + body &&
-            mm3_crc32(ines + 16, body) == k_games[g].crc) { return g; }
+            body_ok(g, ines + 16, body, k_games[g].crc)) { return g; }
     }
     return 0;
 }

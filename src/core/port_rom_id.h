@@ -45,7 +45,10 @@ typedef struct {
 extern const PortRomKnown port_rom_known[];
 extern const size_t       port_rom_known_count;
 
-/* Identify an iNES image.  A CRC match is verified.  One case is accepted
+/* Identify an iNES image.  A CRC match is verified.  Else the ROM locator
+ * (port_rom_locate.h) looks for a game's data anywhere in the file: all of it
+ * found is verified too (the same bytes, laid out differently); most of it
+ * found is a CLOSE MATCH the port runs unverified.  One case is accepted
  * unverified: Mega Man II's shape (mapper 1, 256 KB PRG, CHR-RAM) with its
  * CAPCOM credit where the US game has it -- a dump the table has not met,
  * which the host may still run (the SDL build always has).  Anything else
@@ -53,6 +56,9 @@ extern const size_t       port_rom_known_count;
  * MEGA MAN IV OR VI, USE THE USA ONE" for a file of a known game's shape,
  * ...). */
 PortRomId port_rom_identify(const uint8_t *ines, size_t len);
+
+/* 1 when the file is a dump the table knows by CRC (no locating). */
+int port_rom_identify_known(const uint8_t *ines, size_t len);
 
 /* The same against a caller's table (the unit tests' synthetic dumps). */
 PortRomId port_rom_identify_in(const uint8_t *ines, size_t len,

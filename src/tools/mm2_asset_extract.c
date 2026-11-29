@@ -520,11 +520,12 @@ bool mm2_assets_build_from_ines(const uint8_t *ines, size_t size,
                                      out_data, out_len);
 }
 
+uint8_t *(*mm2_assets_rom_reader)(const char *path, size_t *len);
+
 bool mm2_assets_build_from_rom_file(const char *rom_path,
                                     uint8_t **out_data, size_t *out_len)
 {
-    FILE    *fp;
-    long     n;
+    size_t   n = 0u;
     uint8_t *raw;
     bool     ok;
 
@@ -532,21 +533,23 @@ bool mm2_assets_build_from_rom_file(const char *rom_path,
     *out_data = NULL;
     *out_len  = 0u;
 
-    fp = fopen(rom_path, "rb");
-    if (fp == NULL) { return false; }
-    fseek(fp, 0, SEEK_END);
-    n = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
-    if (n <= 0) { fclose(fp); return false; }
-
-    raw = (uint8_t *)malloc((size_t)n);
-    if (raw == NULL) { fclose(fp); return false; }
-    if (fread(raw, 1u, (size_t)n, fp) != (size_t)n) {
-        free(raw); fclose(fp); return false;
+    if (mm2_assets_rom_reader != NULL) {          /* the host's: another copy, rebuilt */
+        raw = mm2_assets_rom_reader(rom_path, &n);
+    } else {
+        FILE *fp = fopen(rom_path, "rb");
+        long  l;
+        if (fp == NULL) { return false; }
+        fseek(fp, 0, SEEK_END);
+        l = ftell(fp);
+        fseek(fp, 0, SEEK_SET);
+        raw = (l > 0) ? (uint8_t *)malloc((size_t)l) : NULL;
+        if (raw != NULL && fread(raw, 1u, (size_t)l, fp) != (size_t)l) { free(raw); raw = NULL; }
+        fclose(fp);
+        n = (raw != NULL) ? (size_t)l : 0u;
     }
-    fclose(fp);
+    if (raw == NULL || n == 0u) { free(raw); return false; }
 
-    ok = mm2_assets_build_from_ines(raw, (size_t)n, out_data, out_len);
+    ok = mm2_assets_build_from_ines(raw, n, out_data, out_len);
     free(raw);
     return ok;
 }

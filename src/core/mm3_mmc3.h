@@ -51,6 +51,11 @@ int mm3_rom_bind_game(Mm3Rom *rom, int game, const uint8_t *ines, size_t len, ch
 /* Which of MM3-MM6 an iNES image is (by CRC), or 0. */
 int mm3_rom_which_game(const uint8_t *ines, size_t len);
 
+/* The CRC checks above also pass a body this says is the game (a host sets
+ * it: the SDL build, to port_rom_body_ok -- a copy the ROM locator rebuilt
+ * into the reference layout).  NULL: the CRC alone. */
+extern int (*mm3_rom_accept)(int game, const uint8_t *body, size_t n);
+
 typedef struct {
     uint8_t bank_select;              /* $8000: bits 0-2 register, 6 PRG mode, 7 CHR A12 inversion */
     uint8_t r[8];                     /* R0-R5 CHR, R6-R7 PRG */

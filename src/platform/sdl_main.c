@@ -62,6 +62,7 @@
 #include "core/port_font.h"
 #include "core/port_screen.h"
 #include "core/port_rom_id.h"
+#include "core/port_rom_locate.h"   /* any copy of a ROM, rebuilt into the layout the port reads */
 #include "core/mm1_front.h"
 #include "core/mega_select.h"
 #include "core/mm3_front.h"
@@ -115,9 +116,6 @@ static void sdl_gauntlet_chr_dump(MM2FrameState *frame, MM2ResetNmiState *nmi,
  * 256x224 window fceux writes to its screenshots. */
 #define NES_CROP_TOP 8
 #define NES_VIS_H  (NES_H - 2 * NES_CROP_TOP)   /* 224 — what is displayed */
-#define DISPLAY_SCALE 6
-#define WIN_W      (NES_W * DISPLAY_SCALE)
-#define WIN_H      (NES_VIS_H * DISPLAY_SCALE)
 #define TARGET_FPS 60u
 #define FRAME_MS   (1000u / TARGET_FPS)      /* ~16 ms */
 
@@ -169,10 +167,26 @@ static const char *sdl_rom_path(int g, const char *env_path, const char *def)
     return sdl_rom_startup_path(g, env_path, def);
 }
 
+/* A ROM file into a caller's buffer, as port_rom_load gives it (rebuilt when
+ * the locator finds the game in it); 1 if read.  Cut to cap. */
+static int sdl_rom_read_into(const char *path, uint8_t *buf, size_t cap, size_t *len)
+{
+    size_t   n = 0u;
+    uint8_t *d = port_rom_load(path, &n, NULL);
+    if (d == NULL) { return 0; }
+    *len = (n < cap) ? n : cap;
+    memcpy(buf, d, *len);
+    free(d);
+    return 1;
+}
+
+static uint8_t *sdl_rom_reader(const char *path, size_t *len)
+{
+    return port_rom_load(path, len, NULL);
+}
+
 static int load_ines_prg(const char *path, RomImage *out)
 {
-    FILE   *fp;
-    long    size_l;
     size_t  size;
     uint8_t *data;
     size_t  prg_off;
@@ -180,22 +194,13 @@ static int load_ines_prg(const char *path, RomImage *out)
 
     if (path == NULL || out == NULL) { return 1; }
 
-    fp = fopen(path, "rb");
-    if (fp == NULL) {
+    /* The player's copy, rebuilt into the reference layout when it is one
+     * the ROM locator finds (port_rom_locate.h). */
+    data = port_rom_load(path, &size, NULL);
+    if (data == NULL) {
         fprintf(stderr, "sdl_main: cannot open ROM: %s\n", path);
         return 1;
     }
-    fseek(fp, 0, SEEK_END);
-    size_l = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
-    if (size_l < 0) { fclose(fp); return 1; }
-
-    size = (size_t)size_l;
-    data = (uint8_t *)malloc(size);
-    if (data == NULL) { fclose(fp); return 1; }
-
-    if (fread(data, 1, size, fp) != size) { free(data); fclose(fp); return 1; }
-    fclose(fp);
 
     if (size < 16 || data[0] != 'N' || data[1] != 'E' ||
         data[2] != 'S' || data[3] != 0x1A) {
@@ -1173,7 +1178,7 @@ static int sdl_mm1_setup(SdlMainCtx *ctx, RomImage *rom, RomImage *mm1)
         if (probe == NULL) { return 0; }
         fclose(probe);
         if (load_ines_prg(path, mm1) != 0) { return 0; }
-        if (mm1->prg_units != 8u || crc32_buf(mm1->prg, mm1->prg_size) != MM1_PRG_CRC32) {
+        if (mm1->prg_units != 8u || !port_rom_body_ok(1, mm1->prg, mm1->prg_size)) {
             free_rom(mm1);
             return 0;
         }
@@ -1213,7 +1218,7 @@ static int sdl_mm1_setup(SdlMainCtx *ctx, RomImage *rom, RomImage *mm1)
     path = getenv("MM2_MM1_ROM");
     if (path == NULL || path[0] == '\0') { path = "mm1.nes"; }
     if (load_ines_prg(path, mm1) != 0) { return 1; }
-    if (mm1->prg_units != 8u || crc32_buf(mm1->prg, mm1->prg_size) != MM1_PRG_CRC32) {
+    if (mm1->prg_units != 8u || !port_rom_body_ok(1, mm1->prg, mm1->prg_size)) {
         fprintf(stderr, "sdl_main: %s is not Mega Man 1 (U) [!] (PRG CRC32 "
                         "%08X, expected %08X)\n", path,
                 (unsigned)crc32_buf(mm1->prg, mm1->prg_size), MM1_PRG_CRC32);
@@ -5384,6 +5389,8 @@ enum {
     UI_FILTER,
     UI_NOFLICKER,
     UI_HIPPO,
+    UI_WINSIZE,
+    UI_FULLSCREEN,
     /* INPUT CONFIG */
     UI_PADDIRS,
     UI_BIND0,
@@ -5425,6 +5432,10 @@ static int ui_page_items(const SdlMainCtx *ctx, int page, int *items)
             items[n++] = UI_FILTER;
             items[n++] = UI_NOFLICKER;
             items[n++] = UI_HIPPO;
+#ifndef __EMSCRIPTEN__
+            items[n++] = UI_WINSIZE;
+            items[n++] = UI_FULLSCREEN;
+#endif
             items[n++] = UI_BACK;
             break;
         case UI_PAGE_INPUT:
@@ -5532,6 +5543,21 @@ static void sdl_menu_draw(SdlMainCtx *ctx, uint8_t *rgba)
         } else if (it == UI_HIPPO) {
             snprintf(line, sizeof(line), "HIPPO OVERLAY");
             snprintf(val, sizeof(val), "%s", ctx->hippo.enabled ? "ON" : "OFF");
+        } else if (it == UI_WINSIZE) {
+            snprintf(line, sizeof(line), "WINDOW SIZE");
+            if (ctx->settings.window_scale <= 0) {
+                int ww, wh; Uint32 wf;
+                MM2Settings auto_s = ctx->settings;
+                auto_s.window_scale = 0;
+                mm2_window_geometry(&auto_s, &ww, &wh, &wf);
+                snprintf(val, sizeof(val), "AUTO - %dX", ww / 256);
+            } else {
+                snprintf(val, sizeof(val), "%dX - %dX%d", ctx->settings.window_scale,
+                         256 * ctx->settings.window_scale, 224 * ctx->settings.window_scale);
+            }
+        } else if (it == UI_FULLSCREEN) {
+            snprintf(line, sizeof(line), "FULLSCREEN");
+            snprintf(val, sizeof(val), "%s", ctx->settings.fullscreen ? "ON" : "OFF");
         } else if (it == UI_PADDIRS) {
             snprintf(line, sizeof(line), "PAD STEERING");
             snprintf(val, sizeof(val), "%s",
@@ -5633,7 +5659,7 @@ static void sdl_menu_activate(SdlMainCtx *ctx)
     int it = ui_sel_item(ctx);
 
     if (it == UI_MUTE || it == UI_FILTER || it == UI_NOFLICKER ||
-        it == UI_HIPPO || it == UI_PADDIRS) {
+        it == UI_HIPPO || it == UI_PADDIRS || it == UI_WINSIZE || it == UI_FULLSCREEN) {
         sdl_menu_adjust(ctx, +1);
     } else if (it >= UI_BIND0 && it < UI_RESET) {
         ctx->menu_capture = it - UI_BIND0;
@@ -5684,6 +5710,15 @@ static void sdl_menu_adjust(SdlMainCtx *ctx, int delta)
         ctx->settings.crt = !ctx->settings.crt;
     } else if (it == UI_HIPPO) {
         sdl_set_hippo(ctx, !ctx->hippo.enabled);
+    } else if (it == UI_WINSIZE) {
+        int v = ctx->settings.window_scale + delta;          /* AUTO, 1X .. 8X, round */
+        ctx->settings.window_scale = (v < 0) ? MM2_WINDOW_SCALE_MAX
+                                   : (v > MM2_WINDOW_SCALE_MAX) ? 0 : v;
+        ctx->settings.fullscreen = 0;
+        mm2_window_apply(ctx->window, &ctx->settings);
+    } else if (it == UI_FULLSCREEN) {
+        ctx->settings.fullscreen = !ctx->settings.fullscreen;
+        mm2_window_apply(ctx->window, &ctx->settings);
     }
 }
 
@@ -7446,12 +7481,15 @@ static int sdl_init(SdlMainCtx *ctx)
      * in present_cb.  A missing pad is not an error — keyboard still works. */
     sdl_open_controller(ctx);
 
-    ctx->window = SDL_CreateWindow(
-        "Hippo Man",
-        SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-        WIN_W, WIN_H,
-        SDL_WINDOW_SHOWN
-    );
+    {
+        int    win_w, win_h;
+        Uint32 flags;
+        mm2_window_geometry(&ctx->settings, &win_w, &win_h, &flags);
+        ctx->window = SDL_CreateWindow(
+            "Hippo Man",
+            SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+            win_w, win_h, flags);
+    }
     if (ctx->window == NULL) {
         fprintf(stderr, "sdl_main: SDL_CreateWindow: %s\n", SDL_GetError());
         SDL_Quit();
@@ -9877,13 +9915,9 @@ static uint8_t    s_mm3_ines[0x70000];            /* (s_mm3_rom, s_have_mm3, s_m
  * it is there.  err: why not, when the file was there. */
 static int sdl_mm3_load_file(const char *path, char *err, size_t err_len)
 {
-    FILE *f;
     size_t len;
     err[0] = '\0';
-    f = fopen(path, "rb");
-    if (f == NULL) { return 0; }
-    len = fread(s_mm3_ines, 1, sizeof s_mm3_ines, f);
-    fclose(f);
+    if (!sdl_rom_read_into(path, s_mm3_ines, sizeof s_mm3_ines, &len)) { return 0; }
     if (mm3_rom_bind(&s_mm3_rom, s_mm3_ines, len, err, err_len) != 0) { return 0; }
     s_have_mm3 = 1;
     return 1;
@@ -9941,13 +9975,9 @@ static uint8_t    s_mm6_ines[0x80010];            /* (R7: mm6.nes, MM2_MM6_ROM; 
 /* An optional game's ROM (game 4, 5 or 6) bound into rom; 1 if it is there. */
 static int sdl_mmx_load_path(int game, const char *path, uint8_t *ines, size_t cap, Mm3Rom *rom)
 {
-    FILE *f;
     size_t len;
     char err[160];
-    f = fopen(path, "rb");
-    if (f == NULL) { return 0; }
-    len = fread(ines, 1, cap, f);
-    fclose(f);
+    if (!sdl_rom_read_into(path, ines, cap, &len)) { return 0; }
     if (mm3_rom_which_game(ines, len) != game ||
         mm3_rom_bind_game(rom, game, ines, len, err, sizeof err) != 0) {
         fprintf(stderr, "sdl_main: %s: not Mega Man %d (USA)\n", path, game);
@@ -10261,7 +10291,7 @@ static int sdl_mm1l_load(RomImage *rom, const char *path)
     if (probe == NULL) { return 0; }
     fclose(probe);
     if (load_ines_prg(path, &mm1) != 0) { return 0; }
-    if (mm1.prg_units != 8u || crc32_buf(mm1.prg, mm1.prg_size) != MM1_PRG_CRC32) {
+    if (mm1.prg_units != 8u || !port_rom_body_ok(1, mm1.prg, mm1.prg_size)) {
         fprintf(stderr, "sdl_main: %s: not Mega Man (USA)\n", path);
         free_rom(&mm1);
         return 0;
@@ -10694,6 +10724,10 @@ int main(int argc, char **argv)
     const char    *mm2_trust = NULL;   /* a command-line file no table knows: tried as MM2 */
     int            a, pass;
 
+    /* MM3-MM6's CRC checks take a copy the ROM locator rebuilt, too. */
+    mm3_rom_accept = port_rom_body_ok;
+    mm2_assets_rom_reader = sdl_rom_reader;
+
     /* The ROMs on the command line, any number, in any order: each is the
      * game its content says (port_rom_id.h).  One the table does not know
      * is tried as Mega Man II, as the port always has. */
@@ -10748,7 +10782,7 @@ int main(int argc, char **argv)
             rom.vbank[ROM_VBANK_MM1 - MM2_VBANK_BASE] != NULL) {
             break;
         }
-        if (pass == 1 || sdl_rom_bootstrap(WIN_W, WIN_H) == 0) { return 1; }
+        if (pass == 1 || sdl_rom_bootstrap() == 0) { return 1; }
         for (g = 1; g <= PORT_ROM_GAMES; ++g) {
             if (sdl_rom_bootstrap_path(g) != NULL) { s_arg_path[g] = sdl_rom_bootstrap_path(g); }
         }

@@ -1,6 +1,7 @@
 /* port_rom_id.c -- see port_rom_id.h. */
 #include "port_rom_id.h"
 #include "core/mm3_mmc3.h"         /* MM4/5/6_BODY_CRC32 */
+#include "core/port_rom_locate.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -133,7 +134,38 @@ PortRomId port_rom_identify_in(const uint8_t *ines, size_t len,
     return r;
 }
 
+int port_rom_identify_known(const uint8_t *ines, size_t len)
+{
+    PortRomId r = port_rom_identify_in(ines, len, port_rom_known, port_rom_known_count);
+    return r.verified != 0u;
+}
+
 PortRomId port_rom_identify(const uint8_t *ines, size_t len)
 {
-    return port_rom_identify_in(ines, len, port_rom_known, port_rom_known_count);
+    static char   what[96];
+    PortRomId     r = port_rom_identify_in(ines, len, port_rom_known, port_rom_known_count);
+    PortRomLocate l;
+    if (r.verified) { return r; }
+    l = port_rom_locate(ines, len);
+    if (l.game == 0u) { return r; }
+    if (port_rom_locate_ok(&l)) {
+        r.game = l.game;
+        r.verified = l.exact;
+        if (l.exact) {
+            snprintf(what, sizeof what, "%s (USA) - REARRANGED COPY", port_rom_game_name(l.game));
+        } else {
+            snprintf(what, sizeof what, "%s - CLOSE MATCH, %u%% FOUND", port_rom_game_name(l.game),
+                     (unsigned)((uint64_t)l.found * 100u / l.blocks));
+        }
+        r.what = what;
+        return r;
+    }
+    /* Some of a game, too little to run: say which, unless the old checks
+     * (Mega Man II's credit) took it. */
+    if (r.game == 0u && (uint64_t)l.found * 4u >= l.blocks) {
+        snprintf(what, sizeof what, "LOOKS LIKE %s BUT ONLY %u%% OF IT IS THERE",
+                 port_rom_game_name(l.game), (unsigned)((uint64_t)l.found * 100u / l.blocks));
+        r.what = what;
+    }
+    return r;
 }

@@ -84,7 +84,7 @@ const char *sdl_rom_startup_path(int game, const char *explicit_path, const char
  * MM2_LOADER_SCAN=<dir> scans that folder instead, else a message.
  * Returns how many games were given (0: quit, or none; the reason is on
  * stderr); sdl_rom_bootstrap_path says where each one is. */
-int         sdl_rom_bootstrap(int win_w, int win_h);
+int         sdl_rom_bootstrap(void);
 const char *sdl_rom_bootstrap_path(int game);        /* NULL: not given */
 
 /* MM2_LOADER_SCAN=<dir>: the loader's SCAN A FOLDER, run once without a

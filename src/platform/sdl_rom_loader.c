@@ -887,7 +887,7 @@ const char *sdl_rom_bootstrap_path(int game)
     return s_boot_path[game];
 }
 
-int sdl_rom_bootstrap(int win_w, int win_h)
+int sdl_rom_bootstrap(void)
 {
     SdlRomHost    h;
     const char   *vd = getenv("SDL_VIDEODRIVER");
@@ -924,8 +924,13 @@ int sdl_rom_bootstrap(int win_w, int win_h)
         return 0;
     }
     SDL_JoystickEventState(SDL_ENABLE);
-    win = SDL_CreateWindow("Hippo Man - Load ROMs", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                           win_w, win_h, SDL_WINDOW_SHOWN);
+    {
+        int    win_w, win_h;
+        Uint32 flags;
+        mm2_window_geometry(&s_boot_settings, &win_w, &win_h, &flags);
+        win = SDL_CreateWindow("Hippo Man - Load ROMs", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                               win_w, win_h, flags);
+    }
     if (win != NULL) { h.renderer = SDL_CreateRenderer(win, -1, SDL_RENDERER_PRESENTVSYNC); }
     if (win != NULL && h.renderer == NULL) { h.renderer = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE); }
     if (h.renderer != NULL) {

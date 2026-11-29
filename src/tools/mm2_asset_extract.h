@@ -32,6 +32,11 @@ bool mm2_assets_build_from_ines(const uint8_t *ines, size_t size,
 /* Read an iNES file from disk and build a pack from it.  Hosts, tools and
  * ROM-driven tests use this so that "where the assets come from" is one call
  * in one place rather than a ROM-parsing detail repeated per caller. */
+/* How the _rom_file functions read the file: NULL, as it is; a host may set
+ * a reader that returns a malloc'd image (the SDL build: port_rom_load, so a
+ * copy the ROM locator rebuilt is read in the reference layout). */
+extern uint8_t *(*mm2_assets_rom_reader)(const char *path, size_t *len);
+
 bool mm2_assets_build_from_rom_file(const char *rom_path,
                                     uint8_t **out_data, size_t *out_len);
 

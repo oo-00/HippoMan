@@ -55,8 +55,16 @@ ROM files when it runs.
 
 It works with the **USA (NTSC) releases** of *Mega Man*, *Mega Man 2*, … *Mega
 Man 6* in `.nes` format. Any one game is enough to start, and each extra one
-adds its game. Files are recognised by their contents, so their names don't
-matter.
+adds its game.
+
+Files are recognised by what's in them, so their names don't matter, and
+neither does the exact copy. Hippo Man looks for each game's data anywhere in
+the file, so dumps with a different or junk header, a trainer, an overdump,
+reordered banks or no header at all load as the original. A copy that differs
+a little (another revision or re-release) loads as a **close match** and may
+show the odd difference; the LOAD ROMS screen says which you have. A copy
+with too little of the game in it (a heavy hack, or another region's
+release) is turned down with how much of it was found.
 
 ## Playing
 
@@ -99,6 +107,10 @@ ROM locations are remembered, so next time it goes straight to the game select.
 
 Game controllers work out of the box. Everything can be rebound in the
 settings menu (`F1`).
+
+The window opens at the biggest whole-number scale that fits your screen
+(up to 4×) and can be resized. **MAIN SETTINGS → WINDOW SIZE** sets it from 1×
+(256×224) to 8×, and **FULLSCREEN** fills the screen.
 
 Settings are stored in `%APPDATA%\mm2port\` on Windows and
 `~/.config/mm2port/` on Linux.

@@ -97,6 +97,12 @@ uint8_t mm1l_enemies_face_to_megaman(Mm1lMachine *m, uint8_t x)
     unsigned s;
     uint8_t d;
     R(A_OBJ_FLAG + x) = (uint8_t)(R(A_OBJ_FLAG + x) & (uint8_t)~F_RIGHT);
+    if (m->wide_spawn) {                               /* (wide spawn: 16-bit, a distance past $FF held at $FF) */
+        long dd = ((long)R(A_OBJ_SCREEN) * 256L + R(A_OBJ_X)) - ((long)R(A_OBJ_SCREEN + x) * 256L + R(A_OBJ_X + x));
+        if (dd < 0) { return dd < -0xFFL ? 0xFFu : (uint8_t)-dd; }
+        R(A_OBJ_FLAG + x) = (uint8_t)(R(A_OBJ_FLAG + x) | F_RIGHT);
+        return dd > 0xFFL ? 0xFFu : (uint8_t)dd;
+    }
     s = (unsigned)R(A_OBJ_X) - R(A_OBJ_X + x);
     d = (uint8_t)s;
     s = (unsigned)R(A_OBJ_SCREEN) - R(A_OBJ_SCREEN + x) - ((s >> 8) & 1u);
@@ -402,6 +408,95 @@ static uint16_t objects_set(Mm1lMachine *m, uint8_t a)
     return (uint16_t)(R(0x06) | R(0x07) << 8);
 }
 
+/* ---- wide spawn (docs/WIDESCREEN_PLAN.md §5) ------------------------------------ */
+
+long mm1l_wide_sx(const Mm1lMachine *m, uint8_t x)
+{
+    return ((long)R(A_OBJ_SCREEN + x) * 256L + R(A_OBJ_X + x)) - ((long)R(Z_SCREEN) * 256L + R(Z_SCREEN_X));
+}
+
+int mm1l_wide_off(const Mm1lMachine *m, uint8_t x)
+{
+    long d = mm1l_wide_sx(m, x);
+    return d < -(long)m->wide_spawn || d >= 256L + m->wide_spawn;
+}
+
+/* The spawner's edges with wide spawn: the camera's left (cam - W) and
+ * right (cam + $FF + W), 16-bit, held to the room ($27 .. $28's last
+ * pixel) so no record of a room beyond is reached. */
+static long wide_edge_left(const Mm1lMachine *m)
+{
+    long e = (long)R(Z_SCREEN) * 256L + R(Z_SCREEN_X) - m->wide_spawn, lo = (long)R(Z_END_LEFT) * 256L;
+    return e < lo ? lo : e;
+}
+
+static long wide_edge_right(const Mm1lMachine *m)
+{
+    long e = (long)R(Z_SCREEN) * 256L + R(Z_SCREEN_X) + 0xFFL + m->wide_spawn;
+    long hi = (long)R(Z_END_RIGHT) * 256L + 0xFFL;
+    return e > hi ? hi : e;
+}
+
+/* 7:D896 _find_enemies, wide spawn's: the same walks, the edges W out. */
+static void find_enemies_wide(Mm1lMachine *m)
+{
+    uint16_t p;
+    uint8_t y;
+    long el = wide_edge_left(m), er = wide_edge_right(m);
+    if (R(Z_OBJ_SCROLL_FLAG) & 0xFEu) {
+        /* @right */
+        R(0x04) = (uint8_t)er;
+        R(0x05) = (uint8_t)(er >> 8);
+        p = objects_set(m, R(Z_ENEMIES_INDEX));
+        y = 0u;
+        for (;;) {
+            uint8_t a;
+            if ((long)RD(p + y) * 256L + RD(p + (uint8_t)(y + 1u)) > er) { break; }
+            ++y;
+            R(0x00) = RD(p + y);
+            ++y;
+            R(0x01) = RD(p + y);
+            ++y;
+            a = RD(p + y);
+            ++y;
+            y = check_spawn_tiles(m, a, R(Z_ENEMIES_INDEX), y);
+            if (++R(Z_ENEMIES_INDEX) == 0u) { break; }
+        }
+        p = objects_set(m, (uint8_t)(R(Z_UPDATE_OBJ_PAL) + 1u));
+        y = 0u;
+        for (;;) {
+            if ((long)RD(p + y) * 256L + RD(p + (uint8_t)(y + 1u)) > el) { break; }
+            y = (uint8_t)(y + 4u);
+            if (++R(Z_UPDATE_OBJ_PAL) == 0u) { break; }
+        }
+        mm1l_bankswitch_05(m);
+        return;
+    }
+    /* @left */
+    R(0x04) = (uint8_t)el;
+    R(0x05) = (uint8_t)(el >> 8);
+    for (;;) {
+        uint8_t a;
+        if (R(Z_UPDATE_OBJ_PAL) == 0xFFu) { break; }
+        p = objects_set(m, R(Z_UPDATE_OBJ_PAL));
+        if ((long)RD(p) * 256L + RD(p + 1u) < el) { break; }
+        R(0x00) = RD(p + 1u);
+        R(0x01) = RD(p + 2u);
+        a = RD(p + 3u);
+        (void)check_spawn_tiles(m, a, R(Z_UPDATE_OBJ_PAL), 4u);
+        --R(Z_UPDATE_OBJ_PAL);
+    }
+    R(0x04) = (uint8_t)er;
+    R(0x05) = (uint8_t)(er >> 8);
+    for (;;) {
+        if (R(Z_ENEMIES_INDEX) == 0u) { break; }
+        p = objects_set(m, (uint8_t)(R(Z_ENEMIES_INDEX) - 1u));
+        if ((long)RD(p) * 256L + RD(p + 1u) <= er) { break; }
+        if (--R(Z_ENEMIES_INDEX) == 0u) { break; }
+    }
+    mm1l_bankswitch_05(m);
+}
+
 /* 7:D896 _find_enemies: no enemies with a boss; the timed group, a CHR
  * set being uploaded; then (after the camera moved, $8D bit 0) the records
  * the camera's right edge reached (right: $8C up) or its left edge
@@ -418,6 +513,7 @@ void mm1l_find_enemies(Mm1lMachine *m)
     if (R(Z_SPECIAL_ENEMIES) != 0u) { check_special_enemies(m); }
     if (R(Z_SPAWN_TILES_SIZE) != 0u) { mm1l_spawn_tiles(m); }
     if (!(R(Z_OBJ_SCROLL_FLAG) & 1u)) { return; }
+    if (m->wide_spawn) { find_enemies_wide(m); return; }   /* (wide spawn: the edges W out) */
     if (R(Z_OBJ_SCROLL_FLAG) & 0xFEu) {
         /* @right: the camera's right edge */
         unsigned s = (unsigned)R(Z_SCREEN_X) + 0xFFu;
@@ -525,7 +621,9 @@ void mm1l_run_objects(Mm1lMachine *m)
         mm1l_objects_screen_moving_done(m);
         x = R(Z_OBJ_RAM_INDEX);
     not_hitting:                                       /* 5:9946 _run_objects_not_hitting_common */
-        {
+        if (m->wide_spawn) {                           /* (wide spawn: off the view's [-W, 256 + W)) */
+            if (mm1l_wide_off(m, x)) { hit = 1u; goto run_hit; }
+        } else {
             unsigned s = (unsigned)R(A_OBJ_X + x) - R(Z_SCREEN_X);
             if ((uint8_t)(R(A_OBJ_SCREEN + x) - R(Z_SCREEN) - ((s >> 8) & 1u)) != 0u) { hit = 1u; goto run_hit; }
         }

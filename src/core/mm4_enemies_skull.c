@@ -298,6 +298,13 @@ static void edge_nest(Mm4Machine *m, uint8_t x)
     }
     R(O_X + y) = (uint8_t)s;
     R(O_XHI + y) = (uint8_t)(R(0xF9) + (s >> 8));
+    if (m->wide_spawn != 0u) {                         /* WIDE SPAWN: from the wide view's edge */
+        long wl, wr, wx = (long)R(O_XHI + y) * 256L + R(O_X + y);
+        mm4_wide_edges(m, &wl, &wr);
+        wx += (R(O_TYPE + x) & 1u) ? wr : -wl;
+        R(O_X + y) = (uint8_t)wx;
+        R(O_XHI + y) = (uint8_t)((unsigned long)wx >> 8);
+    }
 }
 
 /* $B94E (type $BE): across, up and down every 30 frames ($B973). */

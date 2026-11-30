@@ -98,6 +98,34 @@ void mm3_objects_clear(Mm3Machine *m)
     R(0x72u) = 0u;
 }
 
+/* ---- WIDE SPAWN (mm3_machine.h; docs/WIDESCREEN_PLAN.md §5) --------------------- */
+
+void mm3_wide_window(const Mm3Machine *m, long *lo, long *hi)
+{
+    const uint8_t *ram = m->ram;
+    long     w = m->wide_spawn, cam, first, last;
+    *lo = 0L;
+    *hi = 256L;
+    if (w == 0L) { return; }
+    if (!(ram[0x2Au] & 0x20u) || m->vscroll) { return; }   /* a vertical room, or sliding to one */
+    cam   = (long)ram[0xF9u] * 256L + ram[zscreen_xcoord_undo];
+    first = (long)(uint8_t)(ram[0xF9u] - ram[0x2Du]);   /* the room's screens (mm3_wide.c's bg) */
+    last  = first + ram[0x2Cu];
+    first = first * 256L - cam;                       /* its ends, on the screen */
+    last  = (last + 1L) * 256L - cam;
+    *lo = -w > first ? -w : first;
+    *hi = 256L + w < last ? 256L + w : last;
+    if (*lo > 0L) { *lo = 0L; }                       /* never narrower than the ROM's */
+    if (*hi < 256L) { *hi = 256L; }
+}
+
+uint8_t mm3_wide_dist(const Mm3Machine *m, uint8_t stock, long d16)
+{
+    if (m->wide_spawn == 0u) { return stock; }
+    if (d16 < 0L) { d16 = -d16; }
+    return d16 > 0xFFL ? 0xFFu : (uint8_t)d16;
+}
+
 /* ---- the "no flicker" spill (mm3_video.h) ------------------------------------
  * With mm3_video_nolimit on, the sprites the ROM's emit drops at a full OAM
  * ($97 wrapped to 0) go to m->spill instead: the same emit over locals, so
@@ -140,6 +168,10 @@ static void spill_parts(Mm3Machine *m, unsigned p2, unsigned p5, uint8_t y, uint
             off = RD(p5 + y);
             s = (unsigned)R(0x13u) + off;
             hide = (off & 0x80u) ? (s <= 0xFFu) : (s > 0xFFu);
+            if (m->wide_spawn != 0u) {                 /* WIDE SPAWN: the 16-bit X, the window's pieces */
+                long px = (long)m->wide_sx + (int8_t)off;
+                hide = px < 0L || px > 0xFFL;
+            }
             if (!hide) { mm3_spill_add(&m->spill, &m->ram[0x200], yy, tile, attr, (uint8_t)s); }
         }
         if ((int8_t)--c < 0) { return; }
@@ -197,10 +229,27 @@ static void draw_slot(Mm3Machine *m, uint8_t x)
     uint8_t y, a;
     unsigned p0, p2, p5;
 
+    m->wide_sx = R(O_X + x);                          /* (WIDE SPAWN: the emit's 16-bit X) */
     if (R(O_SPRITE + x) & 0x10u) {                    /* positioned in the level */
         unsigned d = (unsigned)R(O_X + x) - R(zscreen_xcoord_undo);
         int carry = d <= 0xFFu;                       /* SBC: no borrow */
         R(0x13u) = (uint8_t)d;
+        if (m->wide_spawn != 0u) {                     /* WIDE SPAWN: the 16-bit X against the wide window */
+            long rel = ((long)R(O_XSCR + x) * 256L + R(O_X + x)) -
+                       ((long)R(0xF9u) * 256L + R(zscreen_xcoord_undo));
+            m->wide_sx = (int16_t)(rel < -0x7FFFL ? -0x7FFFL : rel > 0x7FFFL ? 0x7FFFL : rel);
+            if (x != 0u) {                            /* (Mega Man: as the ROM -- he is in the 256) */
+                long lo, whi;
+                mm3_wide_window(m, &lo, &whi);
+                if (rel >= lo && rel < whi) {         /* in the view: as on the screen */
+                    if (R(O_YSCR + x) == 0u) { goto on_screen_y; }
+                    if (R(O_YSCR + x) & 0x80u) { goto clip; }
+                    goto despawn;
+                }
+                if ((R(O_SPRITE + x) & 0x08u) && (rel < lo ? lo - rel : rel - whi) < 0x48L) { goto clip; }
+                goto despawn;                         /* past the edge, as the ROM's $48 test */
+            }
+        }
         d = (unsigned)R(O_XSCR + x) - R(0xF9u) - (carry ? 0u : 1u);
         carry = d <= 0xFFu;
         if ((uint8_t)d == 0u) {
@@ -341,6 +390,10 @@ shape:
             s = (unsigned)R(0x13u) + off;
             R(0x0203u + x) = (uint8_t)s;
             hide = (off & 0x80u) ? (s <= 0xFFu) : (s > 0xFFu);
+            if (m->wide_spawn != 0u) {                 /* WIDE SPAWN: the 16-bit X -- a wing object's */
+                long px = (long)m->wide_sx + (int8_t)off;   /* pieces in the window only */
+                hide = px < 0L || px > 0xFFL;
+            }
             if (!hide) {
                 x = (uint8_t)(x + 4u);
                 R(ZOAM) = x;
@@ -474,6 +527,10 @@ static void routine_shot(Mm3Machine *m, uint8_t x)
     if (R(0x41u) != 0x70u) { return; }
     a = (uint8_t)(R(O_X + x) - R(zscreen_xcoord_undo));
     if (a < 0x10u || a >= 0xF0u) { return; }
+    if (m->wide_spawn != 0u && (R(O_XSCR + x) * 256L + R(O_X + x)) -
+                               (R(0xF9u) * 256L + R(zscreen_xcoord_undo)) != (long)a) {
+        return;                                       /* WIDE SPAWN: a shot in a wing breaks no block */
+    }
     if (mm3_break_mark(m, x)) { return; }
     if (!mm3_free_slot_y(m, &y)) {                    /* @8628: at most three $27 */
         R(z01) = y;

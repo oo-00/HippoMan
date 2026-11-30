@@ -136,6 +136,18 @@ void mm4_spawner(Mm4Machine *m)
     R(0x02) = (uint8_t)s;
     R(0x01) = R(0xF9);
     R(0x03) = (uint8_t)(R(0xF9) + (s >> 8));
+    if (m->wide_spawn != 0u) {                         /* WIDE SPAWN: the edges wl / wr further out */
+        long wl, wr, cam = (long)R(0xF9) * 256L + R(0xFC), l, r;
+        mm4_wide_edges(m, &wl, &wr);
+        l = cam - wl;
+        r = cam + 255L + wr;
+        if (l < 0L) { l = 0L; }
+        if (r > 0xFFFFL) { r = 0xFFFFL; }
+        R(0x00) = (uint8_t)l;
+        R(0x01) = (uint8_t)(l >> 8);
+        R(0x02) = (uint8_t)r;
+        R(0x03) = (uint8_t)(r >> 8);
+    }
     if (!(R(0x2F) & 1u)) {
         for (;;) {                                     /* $8017 */
             y = R(0x9F);

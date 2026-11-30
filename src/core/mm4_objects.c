@@ -120,6 +120,10 @@ static void spill_parts(Mm4Machine *m, unsigned p, unsigned off, uint8_t n, uint
             dx = RD(off + n);
             s = (unsigned)R(0x13) + dx;
             hide = (dx & 0x80u) ? (s <= 0xFFu) : (s > 0xFFu);
+            if (m->wide_spawn != 0u) {                 /* WIDE SPAWN: the 16-bit X, as draw_sprites */
+                long px = (long)m->wide_sx + (int8_t)dx;
+                hide = px < 0L || px > 0xFFL;
+            }
             if (!hide) { mm3_spill_add(&m->spill, &m->ram[0x200], yy, tile, attr, (uint8_t)s); }
         }
         if ((int8_t)--c < 0) { return; }
@@ -319,7 +323,10 @@ static void draw_sprites(Mm4Machine *m, uint8_t x, uint8_t frame)
             {
                 unsigned s = (unsigned)R(0x13) + dx;
                 R(0x0203u + o) = (uint8_t)s;
-                if (dx & 0x80u) { hide = s <= 0xFFu; }
+                if (m->wide_spawn != 0u) {             /* WIDE SPAWN: the 16-bit X (a wing object's pieces clipped) */
+                    long px = (long)m->wide_sx + (int8_t)dx;
+                    hide = px < 0L || px > 0xFFL;
+                } else if (dx & 0x80u) { hide = s <= 0xFFu; }
                 else { hide = s > 0xFFu; }
             }
             if (hide) {
@@ -423,6 +430,7 @@ static void render_slot(Mm4Machine *m, uint8_t x)
     uint8_t flags = R(O_FLAGS + x);
     if (!(flags & 0x10u)) {                           /* $DC50: at its own screen place */
         R(0x13) = R(O_XLO + x);
+        m->wide_sx = R(0x13);
         R(0x12) = R(O_YLO + x);
         R(O_FLAGS + x) = (uint8_t)(flags | 0x80u);
         if (flags & 0x04u) { return; }
@@ -438,6 +446,21 @@ static void render_slot(Mm4Machine *m, uint8_t x)
         hi = (uint8_t)(R(O_XHI + x) - R(0xF9) - (c ? 0u : 1u));
         c = (uint8_t)((unsigned)R(O_XHI + x) >= (unsigned)R(0xF9) + (c ? 0u : 1u));
         R(0x01) = hi;
+        m->wide_sx = R(0x13);
+        if (hi != 0u && m->wide_spawn != 0u) {        /* WIDE SPAWN */
+            long wl, wr, rel = ((long)R(O_XHI + x) * 256L + lo) - ((long)R(0xF9) * 256L + R(0xFC));
+            mm4_wide_edges(m, &wl, &wr);
+            if (rel >= -wl && rel < 256L + wr) {      /* in a wing: on screen, drawn at its 16-bit X */
+                m->wide_sx = (int16_t)rel;
+                goto on_screen;
+            }
+            rel += rel < 0L ? wl : -wr;               /* past it: the keep test from the wing's edge */
+            R(0x13) = (uint8_t)rel;
+            R(0x00) = (uint8_t)rel;
+            c = (uint8_t)(rel >= 0L);
+            hi = (uint8_t)((unsigned long)rel >> 8);
+            R(0x01) = hi;
+        }
         if (hi != 0u) {                               /* another screen: near enough to keep? */
             int keep;
             if (!(R(O_FLAGS + x) & 0x08u)) { goto gone; }
@@ -457,6 +480,7 @@ static void render_slot(Mm4Machine *m, uint8_t x)
             draw_object(m, x);
             return;
         }
+    on_screen:
         if (R(O_YHI + x) != 0u) {                     /* above or below the screen */
             if (x == 0u) {                            /* Mega Man fell: state 7 */
                 if (!(R(O_YHI) & 0x80u) && R(0x30) != 7u) {
@@ -588,6 +612,7 @@ static int shot_apart(Mm4Machine *m, uint8_t x)
     hi = (unsigned)R(0x01) - R(O_XHI + x) - ((lo >> 8) & 1u);
     a = (uint8_t)lo;
     if (hi > 0xFFu) { a = (uint8_t)((a ^ 0xFFu) + 1u); }
+    a = mm4_wide_cap(m, lo, hi, a);                    /* WIDE SPAWN */
     if (a >= R(0xE7)) { return 1; }
     lo = (unsigned)R(0x02) - R(O_YLO + x);
     a = (uint8_t)lo;

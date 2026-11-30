@@ -142,6 +142,15 @@ typedef struct Mm1lMachine {
                                           death (MM1_GA_KILL=n); kill_boss with ga.on: 60 */
     int          ga_kill_count;        /* ... its count (from $3E >= 5) */
     uint8_t      ga_slot[2];           /* the drops' slots */
+    /* Widescreen's "wide spawn" (docs/WIDESCREEN_PLAN.md §5): enemies made
+     * and deleted at the 400-px view's edges, the wings' width out past the
+     * camera's 256.  The host writes wide_spawn_req (0 or 72) any time; the
+     * engine takes it into wide_spawn at 5:9081 _init_regular (a stage's
+     * start, a respawn: every slot empty), and every site tests wide_spawn
+     * alone.  0 (the default) is the ROM, byte for byte. */
+    uint8_t      wide_spawn_req;
+    uint8_t      wide_spawn;
+    int16_t      wide_box_l, wide_box_r;   /* (wide_spawn: the box $00/$01 of 7:C9BE, 16-bit, camera-relative) */
     /* Steps of MM1's flow for the host's log (MM1L_EVT_*), NULL off. */
     void       (*on_event)(void *user, int ev, int arg);
     void        *event_user;

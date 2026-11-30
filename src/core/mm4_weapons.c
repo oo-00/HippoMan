@@ -336,6 +336,10 @@ void mm4_shot_blocks(Mm4Machine *m, uint8_t x)
     mm4_probe_row(m, x, 2u);
     if (R(0x45) != 0x90u) { return; }
     a = (uint8_t)(R(O_X + x) - R(0xFC));
+    if (m->wide_spawn != 0u) {                         /* WIDE SPAWN: a wing shot is off the window */
+        long rel = ((long)R(O_XHI + x) * 256L + R(O_X + x)) - ((long)R(0xF9) * 256L + R(0xFC));
+        if (rel < 0L || rel > 0xFFL) { return; }
+    }
     if (a >= 0xF0u || a < 0x18u) { return; }
     R(0x0140) = R(O_XHI + x);
     R(0x0141) = R(0x29);
@@ -676,6 +680,7 @@ static void dive_missile(Mm4Machine *m, uint8_t x)
         hi = (unsigned)R(O_XHI + y) - R(O_XHI + x) - ((lo >> 8) & 1u);
         a = (uint8_t)lo;
         if (hi > 0xFFu) { a = (uint8_t)((a ^ 0xFFu) + 1u); }
+        a = mm4_wide_cap(m, lo, hi, a);                /* WIDE SPAWN */
         if (a < R(0x01)) {
             R(0x01) = a;
             R(0x00) = y;

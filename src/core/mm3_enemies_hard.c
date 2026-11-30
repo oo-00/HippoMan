@@ -23,6 +23,8 @@ uint8_t mm3e_heading(Mm3Machine *m, uint8_t x)
     hi = (unsigned)R(O_XSCR) - R(O_XSCR + x) - ((lo >> 8) & 1u);
     a = (uint8_t)lo;
     if (hi > 0xFFu) { a = (uint8_t)((a ^ 0xFFu) + 1u); y = (uint8_t)(y + 2u); }
+    a = mm3_wide_dist(m, a, ((long)R(O_XSCR) * 256L + R(O_X)) -
+                            ((long)R(O_XSCR + x) * 256L + R(O_X + x)));   /* (WIDE SPAWN: capped) */
     R(z01) = a;
     if (a < R(z00)) {                                 /* the larger to $01 */
         R(z01) = R(z00);

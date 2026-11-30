@@ -68,6 +68,9 @@ typedef struct { uint8_t bank; uint16_t lo, hi; Mm6Code fn; } Mm6CodeAt;
 
 /* $E485: off the screen (the carry); r->a, r->y as it leaves. */
 int  mm6_l_offscreen(Mm6Machine *m, Mm6Regs *r);
+/* Wide spawn: a, or $FF when Mega Man is more than 255 px from slot X
+ * (an 8-bit |dx| of the ROM's would wrap); a with the mode off. */
+uint8_t mm6_l_wide_dx(const Mm6Machine *m, uint8_t x, uint8_t a);
 /* The yields: $E9D3 (damage, the flash, the explosion $17), $EA1C (the
  * same, $25), $EA6A (no damage), $EA7C (kept above the top), $EA95 ($14:
  * $E9D3), $EAB3 (A: a table of damage by weapon). */

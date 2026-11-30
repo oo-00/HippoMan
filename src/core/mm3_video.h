@@ -133,4 +133,49 @@ void mm3_spill_add(Mm3Spill *s, const uint8_t *page2, uint8_t y, uint8_t tile, u
 /* The OAM DMA of page2 (256 bytes): what the next pictures draw. */
 void mm3_spill_latch(Mm3Spill *s, const uint8_t *page2);
 
+/* ---- Widescreen (docs/WIDESCREEN_PLAN.md §3) -------------------------------
+ * The 400 x 240 view for MM1 and MM3-MM6: the game's own 256 picture
+ * (`centre`, mm3_video_render's) in the middle and a 72-px wing each side.
+ * The wings are not in the nametables (the games stream only the 256
+ * window), so each engine supplies `bg`: a PURE read of its stage map --
+ * the tile and 2-bit palette at world pixel column wx, nametable row
+ * `row` (0-29) -- returning 0 where the wing is black (past the room).
+ * cam_x is the engine's camera; the picture's own scroll (the lines' most
+ * common one) is what is used, at the screen nearest cam_x -- a game's RAM
+ * can be a frame ahead of the picture its NMI latched.
+ * Each wing line is drawn with that line's own fine Y, CHR banks, mask and
+ * palette, as the centre's line was; a line drawn mid-change (midline) or
+ * whose horizontal scroll is not the camera's (a split: a status strip,
+ * parallax) has black wings.  Then the sprites in `spr` (the first listed
+ * on top): plain ones (alpha 0) only in the wings, ghosts (alpha > 0)
+ * blended anywhere.  Display only: nothing of a game's is written. */
+#define MM3_WIDE_VIEW_W 400u
+#define MM3_WIDE_WING_W 72u
+typedef struct {
+    int16_t x;                        /* screen X: 0 the centre's first column */
+    uint8_t y, tile, attr;            /* as OAM (y one less than the first line) */
+    uint8_t alpha;                    /* 0 a live sprite, else a ghost's opacity */
+    uint8_t slot;                     /* an enemy's object slot (it can fade out), else $FF */
+} Mm3WideSprite;
+typedef int (*Mm3WideBg)(const void *user, long wx, unsigned row, uint8_t *tile, uint8_t *pal);
+
+/* The line record mm3_video_render_ex last drew with (each game's render
+ * keeps its own in static storage): what mm3_video_wide needs right after. */
+extern const Mm3VideoLine *mm3_video_last_lines;
+/* A FILE *: mm3_video_wide_check lists each mismatch there (diagnosis). */
+extern void *mm3_video_wide_diag;
+
+void mm3_video_wide(const uint8_t pal[32], const Mm3Rom *rom, const Mm3VideoLine lines[240],
+                    long cam_x, Mm3WideBg bg, const void *user,
+                    const Mm3WideSprite *spr, unsigned nspr,
+                    const uint8_t *centre, uint8_t *out);
+
+/* The gate for an engine's `bg` (the plan's §3.4): on every line the wings
+ * would be drawn on, its first pixel row of each tile row (fine Y 0), the
+ * 32 tiles of the centre window decoded by `bg` against the nametable the
+ * game streamed (tile and attribute palette).  The mismatches, -1 when no
+ * line qualified.  *ntiles (if not NULL): the tiles compared. */
+int mm3_video_wide_check(const uint8_t ciram[0x800], const Mm3VideoLine lines[240], long cam_x,
+                         Mm3WideBg bg, const void *user, unsigned *ntiles);
+
 #endif /* MM3_VIDEO_H */

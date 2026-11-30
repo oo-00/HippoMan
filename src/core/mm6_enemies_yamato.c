@@ -378,6 +378,7 @@ static int walker_c6(Mm6Machine *m, uint8_t x, uint16_t pc, Mm6Co *co, Mm6Regs *
             cy = R(0x0486) >= R(O_X + x);
             a = (uint8_t)(R(0x0486) - R(O_X + x));
             if (a & 0x80u) { a = (uint8_t)((a ^ 0xFFu) + 1u + cy); }
+            if (mm6_l_wide_dx(m, x, a) != a) { a = 0xF7u; }   /* (wide spawn: no 8-bit wrap, nor in the + 8) */
             a = (uint8_t)(a + 8u);
             R(O_T5 + x) = a;
             {
@@ -857,6 +858,7 @@ static int bomb_a8(Mm6Machine *m, uint8_t x, uint16_t pc, Mm6Co *co, Mm6Regs *r)
             cy = R(0x0486) >= R(O_X + x);
             a = (uint8_t)(R(0x0486) - R(O_X + x));
             if (a & 0x80u) { a = (uint8_t)((a ^ 0xFFu) + 1u + cy); }
+            a = mm6_l_wide_dx(m, x, a);               /* (wide spawn: no 8-bit wrap) */
             {
                 unsigned v = (unsigned)a << 2;
                 R(O_T1 + x) = (uint8_t)v;

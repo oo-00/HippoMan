@@ -88,6 +88,13 @@ static void flier(Mm4Machine *m, uint8_t x)
         s = (unsigned)((R(O_DIR + x) & 1u) ? 1u : 0xFFu) + R(0xFC);
         R(O_X + y) = (uint8_t)s;
         R(O_XHI + y) = (uint8_t)(R(0xF9) + (s >> 8));
+        if (m->wide_spawn != 0u) {                     /* WIDE SPAWN: from the wide view's edge */
+            long wl, wr, wx = (long)R(O_XHI + y) * 256L + R(O_X + y);
+            mm4_wide_edges(m, &wl, &wr);
+            wx += (R(O_DIR + x) & 1u) ? -wl : wr;
+            R(O_X + y) = (uint8_t)wx;
+            R(O_XHI + y) = (uint8_t)((unsigned long)wx >> 8);
+        }
         R(O_BOX + y) = 0xCEu;
         R(O_HP + y) = 1u;
         R(O_VXSUB + y) = 0x33u;                        /* $9689 */

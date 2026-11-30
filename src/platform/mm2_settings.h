@@ -79,6 +79,18 @@ typedef struct {
 
 #define MM2_WINDOW_SCALE_MAX 8
 
+/* The widescreen picture (docs/WIDESCREEN_PLAN.md): 16:9 at the NES's 224
+ * visible lines is 400 wide, the 256 picture centred with a 72-pixel wing on
+ * each side. */
+#define MM2_WIDE_W    400
+#define MM2_WIDE_WING 72
+enum {
+    MM2_SCREEN_STANDARD = 0,   /* the NES's 256x224, as ever                */
+    MM2_SCREEN_WIDE,           /* 400x224; spawns as the NES (display only) */
+    MM2_SCREEN_WIDE_SPAWN,     /* 400x224; spawns at the wide edges         */
+    MM2_SCREEN_COUNT
+};
+
 #define MM2_ROM_SLOTS    7        /* rom_path[1..6]: MM1..MM6 */
 #define MM2_ROM_PATH_MAX 1024
 
@@ -107,6 +119,9 @@ typedef struct {
                            * 1..MM2_WINDOW_SCALE_MAX times; desktop only */
     int     fullscreen;  /* nonzero = fullscreen (the desktop's mode, the
                           * picture letterboxed); desktop only */
+    int     widescreen;  /* MM2_SCREEN_*: the picture's width and where
+                          * enemies spawn (docs/WIDESCREEN_PLAN.md);
+                          * STANDARD by default */
     /* The games' ROM files as the player last loaded them from the LOAD ROMS
      * screen or a drop (sdl_rom_loader.h), [1..6] = MM1..MM6, and the folder
      * its browser was last in.  "" = none.  Absolute paths; the next launch
@@ -175,6 +190,10 @@ int  mm2_bind_enabled(const MM2Settings *s, MM2Action a, const MM2Bind *b);
  * fullscreen-desktop when asked).  Needs SDL's video subsystem up.  The
  * browser build's canvas is the page's business: 3x, no flags. */
 void mm2_window_geometry(const MM2Settings *s, int *w, int *h, Uint32 *flags);
+
+/* The picture's width in NES pixels: 256, or MM2_WIDE_W in widescreen.  The
+ * height is always the NES's visible 224. */
+int  mm2_view_w(const MM2Settings *s);
 /* The same applied to an open window (the settings menu's WINDOW SIZE and
  * FULLSCREEN), re-centred.  No-op in the browser build. */
 void mm2_window_apply(SDL_Window *win, const MM2Settings *s);

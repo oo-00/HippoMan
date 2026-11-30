@@ -129,6 +129,16 @@ typedef struct Mm3Machine {
     unsigned     nlags;
     Mm3Audio     audio;
     Mm3Io        io;
+    /* WIDE SPAWN (docs/WIDESCREEN_PLAN.md §5): the host writes wide_spawn_req (0, or the wing width
+     * 72) at any time; the stage's start and a checkpoint's (mm3_game.c, the slots just cleared)
+     * latch it into wide_spawn, which the engine tests.  0 is the ROM.  With it on, the spawner's
+     * edges and the cull (draw_slot) move wide_spawn px out (clamped to the room), objects in the
+     * wings count as on screen ($0580 bit 7: they hit and are hit), their sprites go to OAM at the
+     * 16-bit X (only the pieces in the 256 window), and the X distances the helpers return are the
+     * true 16-bit ones capped at $FF.  wide_sx: draw_slot's 16-bit screen X for its emit (scratch). */
+    uint8_t      wide_spawn_req;
+    uint8_t      wide_spawn;
+    int16_t      wide_sx;
     const char  *fault_file;          /* where the first fault was counted (MM3_FAULT): the lift's */
     int          fault_line;          /* source file and line, and what it met (an object id, a */
     unsigned     fault_what;          /* table index ...; 0 when nothing more is known) */
@@ -152,6 +162,14 @@ void    mm3_wr(Mm3Machine *m, uint16_t addr, uint8_t v);
 
 /* The frame's picture into out_rgba (256 x 240 RGBA). */
 void mm3_machine_render(const Mm3Machine *m, uint8_t *out_rgba);
+
+/* WIDE SPAWN: the window [*lo, *hi) of screen X (the camera's 16-bit X 0) objects live in: the
+ * stock [0, 256) with m->wide_spawn 0, else wide_spawn px further out on each side but not past
+ * the current horizontal room's ends ($2A bit 5; vertical rooms: the stock window). */
+void mm3_wide_window(const Mm3Machine *m, long *lo, long *hi);
+/* An 8-bit |distance| as the routines read it: with wide spawn the true 16-bit one capped at
+ * $FF; else `stock` (the low byte, as the ROM). */
+uint8_t mm3_wide_dist(const Mm3Machine *m, uint8_t stock, long d16);
 
 /* ---- home bank routines (MM3's names) ------------------------------------ */
 void mm3_thread_wait(Mm3Machine *m);                  /* _thread_wait: one frame */

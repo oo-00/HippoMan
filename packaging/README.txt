@@ -26,6 +26,10 @@ Game controllers work too.
 Window too big or too small?  Settings menu (F1) -> MAIN SETTINGS ->
 WINDOW SIZE (1x to 8x) or FULLSCREEN.  The window can also be resized.
 
+Widescreen: MAIN SETTINGS -> SCREEN.  WIDE shows a 16:9 view (enemies
+spawn as on the NES; the ones about to appear show as ghosts); WIDE - WIDE
+SPAWN also lets enemies come alive at the wider edges.
+
 Settings and remembered ROM locations live in
   Windows: %APPDATA%\mm2port\        Linux: ~/.config/mm2port/
 

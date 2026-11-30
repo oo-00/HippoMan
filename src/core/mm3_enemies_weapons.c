@@ -109,6 +109,8 @@ static void magnet_missile(Mm3Machine *m, uint8_t x)
         hi = (unsigned)R(O_XSCR + x) - R(O_XSCR + y) - ((lo >> 8) & 1u);
         a = (uint8_t)lo;
         if (hi > 0xFFu) { a = (uint8_t)((a ^ 0xFFu) + 1u); }
+        a = mm3_wide_dist(m, a, ((long)R(O_XSCR + x) * 256L + R(O_X + x)) -
+                                ((long)R(O_XSCR + y) * 256L + R(O_X + y)));   /* (WIDE SPAWN: capped) */
         if (a >= 8u) { continue; }
         R(O_VYSUB + x) = R(O_VXSUB + x);              /* over it: turn */
         R(O_VY + x) = R(O_VX + x);

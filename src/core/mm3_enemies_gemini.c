@@ -102,7 +102,8 @@ static void chase(Mm3Machine *m, uint8_t x)          /* L1D_ABEA: a step toward 
 {
     unsigned lo = (unsigned)R(O_X) - R(O_X + x);
     unsigned hi = (unsigned)R(O_XSCR) - R(O_XSCR + x) - ((lo >> 8) & 1u);
-    if ((uint8_t)lo != 0u) {
+    if (mm3_wide_dist(m, (uint8_t)lo, ((long)R(O_XSCR) * 256L + R(O_X)) -
+                                      ((long)R(O_XSCR + x) * 256L + R(O_X + x))) != 0u) {   /* (WIDE SPAWN) */
         if (hi <= 0xFFu) {
             mm3_add_vx(m, x);
             R(O_SPRITE + x) |= 0x40u;

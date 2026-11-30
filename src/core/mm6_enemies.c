@@ -18,8 +18,21 @@ int mm6_l_offscreen(Mm6Machine *m, Mm6Regs *r)
     s = (unsigned)R(O_X + x) - R(0x56);
     r->y = (uint8_t)s;
     r->a = (uint8_t)(R(O_XHI + x) - R(0x57) - (s > 0xFFu));
+    {
+        int w = mm6_wide_off(m, x);                   /* (wide spawn; A, Y as the ROM's) */
+        if (w >= 0) { return w; }
+    }
     if (r->a != 0u) { return 1; }
     return r->y < 4u;
+}
+
+uint8_t mm6_l_wide_dx(const Mm6Machine *m, uint8_t x, uint8_t a)
+{
+    int d;
+    if (m->wide_spawn == 0u) { return a; }
+    d = (int16_t)(uint16_t)((((unsigned)R(O_XHI) << 8) | R(O_X)) -
+                            (((unsigned)R(O_XHI + x) << 8) | R(O_X + x)));
+    return (d > 255 || d < -255) ? 0xFFu : a;
 }
 
 /* $EB72: the weapon's own effect on a hit (by $056C's high nibble: $EBB1/
@@ -610,6 +623,10 @@ void mm6_l_aim_at(Mm6Machine *m, Mm6Regs *r)
     s = (unsigned)R(0x09) - R(0x0C) - (s > 0xFFu);
     a = R(0x01);
     if (s > 0xFFu) { a = (uint8_t)((a ^ 0xFFu) + 1u); y = (uint8_t)(y + 2u); }
+    if (m->wide_spawn) {                              /* (wide spawn: past 255 px, not its low byte) */
+        int d = (int16_t)(uint16_t)((((unsigned)R(0x09) << 8) | R(0x08)) - (((unsigned)R(0x0C) << 8) | R(0x0B)));
+        if (d > 255 || d < -255) { a = 0xFFu; }
+    }
     R(0x01) = a;
     if (a < R(0x00)) {
         R(0x01) = R(0x00);

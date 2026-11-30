@@ -357,6 +357,10 @@ static uint8_t s_lcba2_collision(const MM2FrameState *frame,
         if ((z08 & frame->obj_hitbox_mask_0610[x]) != frame->obj_hitbox_x_cmp_0650[x]) {
             continue;
         }
+        /* Port (WIDE SPAWN): a block can be live a page from the probe. */
+        if (frame->port_wide_spawn != 0u && frame->obj_2_x_page_0450[x & 15u] != z09) {
+            continue;
+        }
         if ((z0a & frame->obj_hitbox_x_ref_0630[x]) != frame->obj_hitbox_y_cmp_0670[x]) {
             continue;
         }
@@ -671,6 +675,14 @@ bool mm2_boss_hitscan_l8cf4(MM2FrameState *frame)
                     dx = (uint8_t)(sec_sx - boss_screen_x);
                 } else {
                     dx = (uint8_t)(boss_screen_x - sec_sx);
+                }
+                /* Port (WIDE SPAWN): a platform live a page away would
+                 * alias onto Mega Man's column; measure it with the pages. */
+                if (frame->port_wide_spawn != 0u) {
+                    long d = ((long)frame->obj_2_x_page_0450[xi] * 256L + frame->obj_2_x_hi_0470[xi])
+                           - ((long)frame->obj_x_page_0440[0] * 256L + frame->obj_x_hi_0460[0]);
+                    if (d < 0L) { d = -d; }
+                    dx = (uint8_t)(d > 0xFFL ? 0xFFu : (unsigned)d);
                 }
                 if (dx >= y_bound) { continue; }
                 /* Y check */

@@ -57,6 +57,9 @@
 #include "core/mm2_ending.h"
 #include "core/mm2_ppu.h"
 #include "core/mm2_host.h"
+#include "core/mm2_wide.h"
+#include "core/mm3_video.h"
+#include "core/lift_wide.h"
 #include "core/mm1_convert.h"
 #include "core/port_game_select.h"
 #include "core/port_font.h"
@@ -595,6 +598,10 @@ typedef struct SdlMainCtx {
     SDL_Renderer         *renderer;
     SDL_Texture          *texture;
     SDL_Texture          *crt_texture;      /* the CRT filter's 3x picture (made when first on) */
+    SDL_Texture          *wide_texture;     /* widescreen: the 400x240 view (made when first on) */
+    int                   wide_mm2;         /* this present is the MM2 engine's (its wings can be drawn) */
+    const uint8_t        *wide_view;        /* this present's 400x240 view, or NULL (standard) */
+    const uint8_t        *wide_pre;         /* a lifted game's view, composed by its frame callback */
     /* One texture per referenced overlay image (see hippoman_overlay_images.h);
      * the per-shape profile selects one by index. */
     SDL_Texture          *hippo_tex[HIPPO_IMAGE_COUNT];
@@ -5369,6 +5376,29 @@ static void sdl_ppu_dump(SdlMainCtx *ctx)
  * Game and the Boss Gauntlet), which all draw through mm3_video.c:
  * mm3_video_nolimit lifts its 8-per-line limit and turns on each game's spill
  * past a full OAM (mm3_video.h).  Display only -- tools/flickersweep.py. */
+/* Where the 256-wide picture sits in the renderer's logical width: 0, or
+ * centred between the widescreen wings (docs/WIDESCREEN_PLAN.md).  Every
+ * present copies the picture to this rect; the wings are the clear colour
+ * (black) until a game draws them. */
+static int sdl_view_x(const SdlMainCtx *ctx)
+{
+    return (mm2_view_w(&ctx->settings) - NES_W) / 2;
+}
+
+static SDL_Rect sdl_view_rect(const SdlMainCtx *ctx)
+{
+    SDL_Rect r = { sdl_view_x(ctx), 0, NES_W, NES_VIS_H };
+    return r;
+}
+
+/* The renderer's logical size: the view's width by the visible 224. */
+static void sdl_apply_view(SdlMainCtx *ctx)
+{
+    if (ctx->renderer != NULL) {
+        SDL_RenderSetLogicalSize(ctx->renderer, mm2_view_w(&ctx->settings), NES_VIS_H);
+    }
+}
+
 static void sdl_apply_display_prefs(SdlMainCtx *ctx)
 {
     int on = (ctx->spr_nolimit_override >= 0)
@@ -5388,6 +5418,7 @@ enum {
     UI_MUTE,
     UI_FILTER,
     UI_NOFLICKER,
+    UI_SCREEN,
     UI_HIPPO,
     UI_WINSIZE,
     UI_FULLSCREEN,
@@ -5431,6 +5462,7 @@ static int ui_page_items(const SdlMainCtx *ctx, int page, int *items)
             items[n++] = UI_MUTE;
             items[n++] = UI_FILTER;
             items[n++] = UI_NOFLICKER;
+            items[n++] = UI_SCREEN;
             items[n++] = UI_HIPPO;
 #ifndef __EMSCRIPTEN__
             items[n++] = UI_WINSIZE;
@@ -5540,6 +5572,14 @@ static void sdl_menu_draw(SdlMainCtx *ctx, uint8_t *rgba)
             snprintf(val, sizeof(val), "%s",
                      ctx->settings.no_sprite_limit ? "OFF - NO FLICKER"
                                                    : "ON - AS HARDWARE");
+        } else if (it == UI_SCREEN) {
+            static const char *const k_screen[MM2_SCREEN_COUNT] = {
+                "STANDARD", "WIDE", "WIDE - WIDE SPAWN"
+            };
+            int v = ctx->settings.widescreen;
+            snprintf(line, sizeof(line), "SCREEN");
+            snprintf(val, sizeof(val), "%s",
+                     k_screen[(v >= 0 && v < MM2_SCREEN_COUNT) ? v : 0]);
         } else if (it == UI_HIPPO) {
             snprintf(line, sizeof(line), "HIPPO OVERLAY");
             snprintf(val, sizeof(val), "%s", ctx->hippo.enabled ? "ON" : "OFF");
@@ -5550,10 +5590,11 @@ static void sdl_menu_draw(SdlMainCtx *ctx, uint8_t *rgba)
                 MM2Settings auto_s = ctx->settings;
                 auto_s.window_scale = 0;
                 mm2_window_geometry(&auto_s, &ww, &wh, &wf);
-                snprintf(val, sizeof(val), "AUTO - %dX", ww / 256);
+                snprintf(val, sizeof(val), "AUTO - %dX", ww / mm2_view_w(&ctx->settings));
             } else {
                 snprintf(val, sizeof(val), "%dX - %dX%d", ctx->settings.window_scale,
-                         256 * ctx->settings.window_scale, 224 * ctx->settings.window_scale);
+                         mm2_view_w(&ctx->settings) * ctx->settings.window_scale,
+                         224 * ctx->settings.window_scale);
             }
         } else if (it == UI_FULLSCREEN) {
             snprintf(line, sizeof(line), "FULLSCREEN");
@@ -5658,7 +5699,7 @@ static void sdl_menu_activate(SdlMainCtx *ctx)
 {
     int it = ui_sel_item(ctx);
 
-    if (it == UI_MUTE || it == UI_FILTER || it == UI_NOFLICKER ||
+    if (it == UI_MUTE || it == UI_FILTER || it == UI_NOFLICKER || it == UI_SCREEN ||
         it == UI_HIPPO || it == UI_PADDIRS || it == UI_WINSIZE || it == UI_FULLSCREEN) {
         sdl_menu_adjust(ctx, +1);
     } else if (it >= UI_BIND0 && it < UI_RESET) {
@@ -5706,6 +5747,12 @@ static void sdl_menu_adjust(SdlMainCtx *ctx, int delta)
     } else if (it == UI_NOFLICKER) {
         ctx->settings.no_sprite_limit = !ctx->settings.no_sprite_limit;
         sdl_apply_display_prefs(ctx);
+    } else if (it == UI_SCREEN) {
+        int v = ctx->settings.widescreen + delta;            /* round the three */
+        ctx->settings.widescreen = (v < 0) ? MM2_SCREEN_COUNT - 1
+                                 : (v >= MM2_SCREEN_COUNT) ? 0 : v;
+        sdl_apply_view(ctx);
+        mm2_window_apply(ctx->window, &ctx->settings);
     } else if (it == UI_FILTER) {
         ctx->settings.crt = !ctx->settings.crt;
     } else if (it == UI_HIPPO) {
@@ -5846,7 +5893,8 @@ static void sdl_menu_run(SdlMainCtx *ctx, const uint8_t *frame_rgba)
         SDL_RenderClear(ctx->renderer);
         {
             const SDL_Rect vis = { 0, NES_CROP_TOP, NES_W, NES_VIS_H };
-            SDL_RenderCopy(ctx->renderer, ctx->texture, &vis, NULL);
+            const SDL_Rect dst = sdl_view_rect(ctx);
+            SDL_RenderCopy(ctx->renderer, ctx->texture, &vis, &dst);
         }
         SDL_RenderPresent(ctx->renderer);
 #ifdef __EMSCRIPTEN__
@@ -6099,17 +6147,18 @@ static void sdl_hippo_draw_gpu(SdlMainCtx *ctx, const HippoPlace *hp)
     /* Renderer-logical space is the CROPPED 256x224, so the NES pixel row has
      * to come down by NES_CROP_TOP. */
     double y = hp->y - (double)NES_CROP_TOP;
+    double x = hp->x + (double)sdl_view_x(ctx);
     if (tex == NULL) { return; }
 #if SDL_VERSION_ATLEAST(2, 0, 10)
     {
-        SDL_FRect  dst = { (float)hp->x, (float)y, (float)hp->w, (float)hp->h };
+        SDL_FRect  dst = { (float)x, (float)y, (float)hp->w, (float)hp->h };
         SDL_FPoint ctr = { (float)hp->pivx, (float)hp->pivy };
         SDL_RenderCopyExF(ctx->renderer, tex, NULL, &dst, (double)ctx->hippo.rot_deg,
                           &ctr, hp->mirror ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE);
     }
 #else
     {
-        SDL_Rect  dst = { (int)lround(hp->x), (int)lround(y),
+        SDL_Rect  dst = { (int)lround(x), (int)lround(y),
                           (int)lround(hp->w), (int)lround(hp->h) };
         SDL_Point ctr = { (int)lround(hp->pivx), (int)lround(hp->pivy) };
         SDL_RenderCopyEx(ctx->renderer, tex, NULL, &dst, (double)ctx->hippo.rot_deg,
@@ -6189,16 +6238,27 @@ static void sdl_present_picture(SdlMainCtx *ctx, const uint8_t *rgba)
             sdl_crt_filter(rgba, crt, (y1 > y0) ? layer : NULL);
             if (y1 > y0) { memset(layer + (size_t)y0 * row, 0, (size_t)(y1 - y0) * row); }
             SDL_UpdateTexture(ctx->crt_texture, NULL, crt, NES_W * CRT_SCALE * 4);
+            const SDL_Rect dst = sdl_view_rect(ctx);
             SDL_RenderClear(ctx->renderer);
-            SDL_RenderCopy(ctx->renderer, ctx->crt_texture, &vis, NULL);
+            SDL_RenderCopy(ctx->renderer, ctx->crt_texture, &vis, &dst);
             return;
         }
     }
-    SDL_UpdateTexture(ctx->texture, NULL, rgba, NES_W * 4);
+    if (ctx->wide_view != NULL && ctx->wide_texture == NULL) {
+        ctx->wide_texture = SDL_CreateTexture(ctx->renderer, SDL_PIXELFORMAT_RGBA32,
+                                              SDL_TEXTUREACCESS_STREAMING,
+                                              (int)MM2_WIDE_VIEW_W, NES_H);
+    }
     SDL_RenderClear(ctx->renderer);
-    {
+    if (ctx->wide_view != NULL && ctx->wide_texture != NULL) {   /* the whole view */
+        const SDL_Rect vis = { 0, NES_CROP_TOP, (int)MM2_WIDE_VIEW_W, NES_VIS_H };
+        SDL_UpdateTexture(ctx->wide_texture, NULL, ctx->wide_view, (int)MM2_WIDE_VIEW_W * 4);
+        SDL_RenderCopy(ctx->renderer, ctx->wide_texture, &vis, NULL);
+    } else {
         const SDL_Rect vis = { 0, NES_CROP_TOP, NES_W, NES_VIS_H };
-        SDL_RenderCopy(ctx->renderer, ctx->texture, &vis, NULL);
+        const SDL_Rect dst = sdl_view_rect(ctx);
+        SDL_UpdateTexture(ctx->texture, NULL, rgba, NES_W * 4);
+        SDL_RenderCopy(ctx->renderer, ctx->texture, &vis, &dst);
     }
     if (hippo) { sdl_hippo_draw_gpu(ctx, &hp); }
 }
@@ -6229,6 +6289,202 @@ static void sdl_to_select_at(SdlMainCtx *ctx)
     }
 }
 
+/* The 400x240 view for this present (docs/WIDESCREEN_PLAN.md): the game's
+ * picture centred, its wings drawn by the engine that made it when that
+ * engine can, else black.  NULL in standard mode.  MM2_WIDE_CHECK=<file>:
+ * per frame, how many tiles of the 256 window the MM2 wing decoder gets
+ * wrong against the nametable the game streamed (-1: not a frame it draws) --
+ * the widesweep gate -- how many live sprite tiles reach into the wings,
+ * and how many ghost tiles are drawn. */
+/* Widescreen + standard spawn (§4): an enemy the ROM despawns for leaving the
+ * 256 window -- which is mid-view now -- stays as a ghost where it went and
+ * fades out, instead of popping out of existence.  Host bookkeeping only:
+ * each frame records the table-spawned enemies (a $0100 registry entry, LD753)
+ * and their tiles; a slot whose registry entry is gone next frame, its enemy
+ * last seen at a window edge, leaves its last pose behind in world space. */
+#define WIDE_FADE_FRAMES 30u
+#define WIDE_GHOST_TILES 32u
+typedef struct {
+    unsigned      n;
+    long          cam;                         /* the camera its tiles are relative to */
+    MM2WideSprite t[WIDE_GHOST_TILES];
+} SdlWidePose;
+
+static unsigned sdl_wide_despawn_ghosts(SdlMainCtx *ctx, int on, MM2WideSprite *out, unsigned max)
+{
+    static uint8_t     prev_reg[16];
+    static long        prev_ox[16];
+    static SdlWidePose prev_pose[16];
+    static int         valid;
+    static SdlWidePose fading[16];
+    static unsigned    fade_left[16];
+    long     cam = (long)ctx->frame.z20_scroll_x_hi * 256L + ctx->frame.z1f_scroll_x_lo;
+    unsigned s, g, k, n = 0u;
+
+    if (!on) {
+        valid = 0;
+        memset(fade_left, 0, sizeof fade_left);
+        return 0u;
+    }
+    for (s = 0u; s < 16u; ++s) {
+        uint8_t reg = (ctx->frame.obj_hp_0430[s] & 0x80u) ? ctx->frame.obj_0100[s] : 0xFFu;
+        if (valid && prev_reg[s] != 0xFFu && reg != prev_reg[s] &&
+            (prev_ox[s] < 24L || prev_ox[s] > 232L) && prev_pose[s].n > 0u) {
+            for (g = 0u; g < 16u && fade_left[g] != 0u; ++g) { }
+            if (g < 16u) { fading[g] = prev_pose[s]; fade_left[g] = WIDE_FADE_FRAMES; }
+        }
+        prev_reg[s] = reg;
+        prev_ox[s]  = (long)ctx->frame.obj_2_x_page_0450[s] * 256L + ctx->frame.obj_2_x_hi_0470[s] - cam;
+        prev_pose[s].cam = cam;
+        prev_pose[s].n = (reg != 0xFFu)
+            ? mm2_wide_slot_tiles(&ctx->frame, &ctx->nmi, ctx->cbs.bank0a_window, ctx->cbs.bank0a_len,
+                                  (uint8_t)(16u + s), prev_pose[s].t, WIDE_GHOST_TILES)
+            : 0u;
+    }
+    valid = 1;
+    for (g = 0u; g < 16u; ++g) {
+        if (fade_left[g] == 0u) { continue; }
+        for (k = 0u; k < fading[g].n && n < max; ++k) {
+            out[n] = fading[g].t[k];
+            out[n].x = (int16_t)(fading[g].t[k].x + fading[g].cam - cam);    /* it stays put in the world */
+            out[n].slot = 0xFFu;
+            out[n].alpha = (uint8_t)(MM2_WIDE_GHOST_ALPHA * fade_left[g] / WIDE_FADE_FRAMES);
+            ++n;
+        }
+        --fade_left[g];
+    }
+    return n;
+}
+
+static const uint8_t *sdl_wide_view(SdlMainCtx *ctx, const uint8_t *rgba)
+{
+    static uint8_t view[(size_t)MM2_WIDE_VIEW_W * NES_H * 4u];
+    static FILE   *chk;
+    static int     chk_init;
+    const uint8_t *bank = NULL;
+    size_t         bank_len = 0u;
+
+    if (ctx->wide_pre != NULL) {            /* MM1, MM3-MM6: sdl_wide_game made it */
+        return (ctx->settings.widescreen == MM2_SCREEN_STANDARD) ? NULL : ctx->wide_pre;
+    }
+    if (!chk_init) {
+        const char *p = getenv("MM2_WIDE_CHECK");
+        chk_init = 1;
+        if (p != NULL && p[0] != '\0') { chk = fopen(p, "w"); }
+    }
+    static MM2WideSprite spr[768];
+    unsigned       n = 0u, nlive = 0u;
+    int            ghosts = ctx->wide_mm2 && ctx->settings.widescreen == MM2_SCREEN_WIDE &&
+                            mm2_wide_ok(&ctx->frame, &ctx->nmi);
+
+    /* MM2_WIDE_AUDIT=<file> (a test's): with WIDE SPAWN on, every frame Mega
+     * Man loses energy with no object really (16-bit, with the pages) within
+     * 40 px of him -- a hit through an 8-bit X compare aliasing a wing object
+     * onto him.  Also every live object outside the window, for coverage. */
+    {
+        static FILE   *aud;
+        static int     aud_init;
+        static uint8_t prev_hp;
+        if (!aud_init) {
+            const char *p = getenv("MM2_WIDE_AUDIT");
+            aud_init = 1;
+            if (p != NULL && p[0] != '\0') { aud = fopen(p, "w"); }
+        }
+        if (aud != NULL && ctx->wide_mm2 && ctx->frame.port_wide_spawn != 0u) {
+            uint8_t hp = ctx->frame.obj_spawn_06c0[0];
+            long    best = 99999L, cam = (long)ctx->frame.z20_scroll_x_hi * 256L + ctx->frame.z1f_scroll_x_lo;
+            unsigned k, wing = 0u;
+            for (k = 1u; k < 32u; ++k) {
+                uint8_t f = (k < 16u) ? ctx->frame.obj_flags_0420[k] : ctx->frame.obj_hp_0430[k - 16u];
+                long    ox;
+                if (!(f & 0x80u)) { continue; }
+                if (mm2_wide_dx(&ctx->frame, (uint8_t)k) < best) { best = mm2_wide_dx(&ctx->frame, (uint8_t)k); }
+                ox = (k < 16u)
+                   ? (long)ctx->frame.obj_x_page_0440[k] * 256L + ctx->frame.obj_x_hi_0460[k]
+                   : (long)ctx->frame.obj_2_x_page_0450[k - 16u] * 256L + ctx->frame.obj_2_x_hi_0470[k - 16u];
+                if (ox < cam || ox > cam + 255L) { ++wing; }
+            }
+            if (hp < prev_hp && best > 40L) {
+                fprintf(aud, "PHANTOM f=%zu hp %u->%u nearest=%ld\n", ctx->input_tape_frame, prev_hp, hp, best);
+            }
+            fprintf(aud, "W f=%zu wing=%u\n", ctx->input_tape_frame, wing);
+            prev_hp = hp;
+        }
+    }
+    /* WIDE SPAWN is gameplay: it changes only between stages (no live
+     * objects then), never under MM2_PORT_MODES=0. */
+    if (ctx->wide_mm2 &&
+        (ctx->frame.z2c_stage_clear < 2u || ctx->frame.z2c_stage_clear > 0x0Au)) {
+        ctx->frame.port_wide_spawn =
+            (ctx->title.modes_enabled != 0u && ctx->settings.widescreen == MM2_SCREEN_WIDE_SPAWN)
+                ? (uint8_t)MM2_WIDE_WING_W : 0u;
+    }
+    if (ctx->wide_mm2) {
+        bank = sdl_zone_bank(ctx, &bank_len);
+        /* live first (on top), then the ghosts: standard spawn only -- with
+         * wide spawn, enemies come and go at the view's own edges */
+        n = nlive = mm2_wide_sprites(&ctx->frame, &ctx->nmi, ctx->cbs.bank0a_window,
+                                     ctx->cbs.bank0a_len, (int)MM2_WIDE_WING_W, spr, 256u);
+        if (ghosts) {
+            n += mm2_wide_ghosts(&ctx->frame, bank, bank_len, ctx->cbs.bank0a_window,
+                                 ctx->cbs.bank0a_len, (int)MM2_WIDE_WING_W, spr + n, 256u);
+        }
+    }
+    n += sdl_wide_despawn_ghosts(ctx, ghosts, spr + n, (unsigned)(sizeof spr / sizeof spr[0]) - n);
+    if (chk != NULL && ctx->wide_mm2) {     /* frame, bad tiles, wing sprite tiles */
+        fprintf(chk, "%zu %d %u %u\n", ctx->input_tape_frame,
+                mm2_wide_check(&ctx->frame, &ctx->nmi, &ctx->host.ppu, bank, bank_len), nlive, n - nlive);
+    }
+    if (ctx->settings.widescreen == MM2_SCREEN_STANDARD || rgba == NULL) { return NULL; }
+    mm2_wide_compose(&ctx->frame, &ctx->nmi, ctx->wide_mm2 ? &ctx->host.ppu : NULL,
+                     bank, bank_len, spr, n, rgba, view);
+    return view;
+}
+
+static void present_cb(void *user, const uint8_t *rgba);
+
+/* A lifted game's present with its wings (core/lift_wide.h): the picture's
+ * RAM is the copy kept from the previous frame (`game` 1, 3-6 picks it). */
+/* WIDE SPAWN for a lift: what its machine's wide_spawn_req gets (the
+ * engine latches it at a stage start, with no enemies live); never under
+ * MM2_PORT_MODES=0. */
+static uint8_t sdl_lift_wide_spawn(const SdlMainCtx *ctx)
+{
+    return (ctx->title.modes_enabled != 0u && ctx->settings.widescreen == MM2_SCREEN_WIDE_SPAWN)
+               ? (uint8_t)MM3_WIDE_WING_W : 0u;
+}
+
+static void sdl_lift_present(SdlMainCtx *ctx, int game, const LiftWide *e, const void *m,
+                             const uint8_t *ram, const Mm3Rom *rom, const uint8_t pal[32])
+{
+    static uint8_t prev[7][0x800];
+    static int     have[7];
+    static uint8_t view[(size_t)MM3_WIDE_VIEW_W * NES_H * 4u];
+    static LiftWideFade fade[7];
+    if (ctx->settings.widescreen != MM2_SCREEN_STANDARD && have[game]) {
+        LiftWideSrc src;
+        src.ram = prev[game];
+        src.rom = rom;
+        src.m   = m;
+        lift_wide_view(e, &src, pal, ctx->host.rgba, ctx->settings.widescreen == MM2_SCREEN_WIDE, &fade[game], view);
+        ctx->wide_pre = view;
+    }
+    present_cb(ctx, ctx->host.rgba);
+    ctx->wide_pre = NULL;
+    memcpy(prev[game], ram, sizeof prev[game]);
+    have[game] = 1;
+}
+
+/* The MM2 engine's present (MM2HostCtx.present): as any other, but its
+ * widescreen wings can be decoded from the stage. */
+static void present_mm2_cb(void *user, const uint8_t *rgba)
+{
+    SdlMainCtx *ctx = (SdlMainCtx *)user;
+    ctx->wide_mm2 = 1;
+    present_cb(user, rgba);
+    ctx->wide_mm2 = 0;
+}
+
 static void present_cb(void *user, const uint8_t *rgba)
 
 {
@@ -6250,6 +6506,7 @@ static void present_cb(void *user, const uint8_t *rgba)
     /* Tape frame number for core-side diagnostics (MM2_DBG_APE and friends),
      * on the ROM's numbering so a printf lines up with a probe_*.lua capture. */
     g_mm2_dbg_frame = (unsigned long)ctx->input_tape_frame + 1ul;
+    ctx->wide_view = sdl_wide_view(ctx, rgba);
 
     if (ctx->mega_game) { s_mega.p.frames++; }       /* M9: the Mega Game's play time */
 
@@ -6285,7 +6542,10 @@ static void present_cb(void *user, const uint8_t *rgba)
     }
 
     /* MM2_RGBA_SHOT=<prefix>@<f>,<f>...: the presented picture as <prefix><f>.ppm
-     * at those tape frames (headless too: a debugging aid). */
+     * at those tape frames (headless too: a debugging aid).  256x240, or the
+     * widescreen view's 400x240 -- the way to look at widescreen off-screen:
+     *   SDL_VIDEODRIVER=dummy MM2_CONFIG=<cfg with widescreen=1>
+     *   MM2_INPUT_TAPE=<tape> MM2_RGBA_SHOT=<prefix>@<frame> mm2_sdl */
     {
         static const char *rs_prefix;
         static long rs_frames[32];
@@ -6314,8 +6574,12 @@ static void present_cb(void *user, const uint8_t *rgba)
                     snprintf(path, sizeof path, "%s%ld.ppm", rs_prefix, rs_frames[i]);
                     f = fopen(path, "wb");
                     if (f != NULL) {
-                        fprintf(f, "P6\n%u %u\n255\n", (unsigned)MM2_PPU_SCREEN_W, (unsigned)MM2_PPU_SCREEN_H);
-                        for (k = 0u; k < (size_t)MM2_PPU_SCREEN_W * MM2_PPU_SCREEN_H; ++k) { fwrite(&rgba[k * 4u], 1u, 3u, f); }
+                        /* the whole view: in widescreen the picture between its
+                         * wings (black until a game draws them), as presented */
+                        const uint8_t *pic = (ctx->wide_view != NULL) ? ctx->wide_view : rgba;
+                        const size_t   w   = (ctx->wide_view != NULL) ? MM2_WIDE_VIEW_W : MM2_PPU_SCREEN_W;
+                        fprintf(f, "P6\n%u %u\n255\n", (unsigned)w, (unsigned)MM2_PPU_SCREEN_H);
+                        for (k = 0u; k < w * MM2_PPU_SCREEN_H; ++k) { fwrite(&pic[k * 4u], 1u, 3u, f); }
                         fclose(f);
                     }
                 }
@@ -6769,6 +7033,10 @@ static void present_cb(void *user, const uint8_t *rgba)
             }
         }
         sdl_present_picture(ctx, rgba);
+        {   /* the overlays below are in the 256 picture's coordinates */
+            const SDL_Rect vp = sdl_view_rect(ctx);
+            SDL_RenderSetViewport(ctx->renderer, &vp);
+        }
 
         /* (The hippo head is drawn by sdl_present_picture: over the picture,
          * or into it ahead of the CRT filter so the filter covers it too.) */
@@ -7019,6 +7287,7 @@ static void present_cb(void *user, const uint8_t *rgba)
             }
         }
 
+        SDL_RenderSetViewport(ctx->renderer, NULL);
         SDL_RenderPresent(ctx->renderer);
 
         if (speed > 0.0f && speed < 1.0f) {
@@ -7514,7 +7783,7 @@ static int sdl_init(SdlMainCtx *ctx)
 
     /* Scale the visible 256×224 of the NES output to the full window; the
      * texture stays 256×240 and the overscan rows are cropped at present. */
-    SDL_RenderSetLogicalSize(ctx->renderer, NES_W, NES_VIS_H);
+    sdl_apply_view(ctx);
 
     ctx->texture = SDL_CreateTexture(
         ctx->renderer,
@@ -8006,6 +8275,7 @@ static void sdl_teardown(SdlMainCtx *ctx)
     }
     if (ctx->texture  != NULL) { SDL_DestroyTexture(ctx->texture);   ctx->texture  = NULL; }
     if (ctx->crt_texture != NULL) { SDL_DestroyTexture(ctx->crt_texture); ctx->crt_texture = NULL; }
+    if (ctx->wide_texture != NULL) { SDL_DestroyTexture(ctx->wide_texture); ctx->wide_texture = NULL; }
     if (ctx->renderer != NULL) { SDL_DestroyRenderer(ctx->renderer); ctx->renderer = NULL; }
     if (ctx->window   != NULL) { SDL_DestroyWindow(ctx->window);     ctx->window   = NULL; }
     SDL_Quit();
@@ -9326,6 +9596,7 @@ static void sdl_to_select(SdlMainCtx *ctx)
     sdl_mm1_log(ctx, "to select %s from game %d", (to == SDL_TO_MEGA) ? "mega" : "boot", ctx->game);
     if (ctx->mega_game) { sdl_mega_save(&s_mega.p); }   /* (the select saved all but the run's deaths and time) */
     ctx->in_select = SDL_IN_NONE;
+    ctx->wide_pre = NULL;                         /* (sdl_lift_present's view: it never got to clear it) */
     /* the sound: stopped where it stands */
     ctx->mm3_audio = NULL;
     if (ctx->audio_on) { mm2_apu_init(&ctx->apu, ctx->audio_rate); }
@@ -9936,7 +10207,8 @@ static uint16_t sdl_mm3_frame(void *user, Mm3Machine *m)
 {
     SdlMainCtx *ctx = (SdlMainCtx *)user;
     mm3_machine_render(m, ctx->host.rgba);
-    present_cb(ctx, ctx->host.rgba);
+    m->wide_spawn_req = sdl_lift_wide_spawn(ctx);
+    sdl_lift_present(ctx, 3, &mm3_wide, m, m->ram, &m->rom, m->palette);
     return ctx->joy1;
 }
 
@@ -9996,7 +10268,8 @@ static uint16_t sdl_mm4_frame(void *user, Mm4Machine *m)
 {
     SdlMainCtx *ctx = (SdlMainCtx *)user;
     mm4_machine_render(m, ctx->host.rgba);
-    present_cb(ctx, ctx->host.rgba);
+    m->wide_spawn_req = sdl_lift_wide_spawn(ctx);
+    sdl_lift_present(ctx, 4, &mm4_wide, m, m->ram, &m->rom, m->palette);
     return ctx->joy1;
 }
 
@@ -10004,7 +10277,8 @@ static uint16_t sdl_mm5_frame(void *user, Mm5Machine *m)
 {
     SdlMainCtx *ctx = (SdlMainCtx *)user;
     mm5_machine_render(m, ctx->host.rgba);
-    present_cb(ctx, ctx->host.rgba);
+    m->wide_spawn_req = sdl_lift_wide_spawn(ctx);
+    sdl_lift_present(ctx, 5, &mm5_wide, m, m->ram, &m->rom, m->palette);
     return ctx->joy1;
 }
 
@@ -10012,7 +10286,8 @@ static uint16_t sdl_mm6_frame(void *user, Mm6Machine *m)
 {
     SdlMainCtx *ctx = (SdlMainCtx *)user;
     mm6_machine_render(m, ctx->host.rgba);
-    present_cb(ctx, ctx->host.rgba);
+    m->wide_spawn_req = sdl_lift_wide_spawn(ctx);
+    sdl_lift_present(ctx, 6, &mm6_wide, m, m->ram, &m->rom, m->palette);
     return ctx->joy1;
 }
 
@@ -10079,7 +10354,8 @@ static uint16_t sdl_mm1l_frame(void *user, Mm1lMachine *m)
     s_mm1l_audio.apu_n = (unsigned)mm1l_audio_apu_drain(s_mm1l_audio.apu_addr, s_mm1l_audio.apu_val,
                                                         MM3_AUDIO_MAX_WRITES);
     mm1l_machine_render(m, ctx->host.rgba);
-    present_cb(ctx, ctx->host.rgba);
+    m->wide_spawn_req = sdl_lift_wide_spawn(ctx);
+    sdl_lift_present(ctx, 1, &mm1l_wide, m, m->ram, &m->rom, m->palette);
     return ctx->joy1;
 }
 
@@ -10362,6 +10638,7 @@ static SdlRomHost *sdl_rom_host(SdlMainCtx *ctx)
     h.boot = 0;
     h.renderer = ctx->headless ? NULL : ctx->renderer;
     h.texture = ctx->headless ? NULL : ctx->texture;
+    h.view_x = sdl_view_x(ctx);
     return &h;
 }
 
@@ -10820,7 +11097,7 @@ int main(int argc, char **argv)
     mm2_host_init(&ctx.host);
     ctx.host.frame        = &ctx.frame;
     ctx.host.nmi          = &ctx.nmi;
-    ctx.host.present      = present_cb;
+    ctx.host.present      = present_mm2_cb;
     ctx.host.present_user = &ctx;   /* joy_poll_cb reaches ctx via present_user */
 
     /* MM2's engine state (without mm2.nes: at the first pick that runs on

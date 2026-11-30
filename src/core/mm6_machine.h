@@ -89,6 +89,14 @@ typedef struct Mm6Machine {
     uint8_t      ty[4];               /* ... and their Y there (kept on their stacks) */
     uint8_t      obj_a;               /* A as an object's code leaves ($E456, $E477: mm6_enemies.c) */
     uint8_t      screen_c;            /* the carry as the screen object's second JSR $E482 ($3982CF) finds it: an exit taken (R5) */
+    /* Wide spawn (docs/WIDESCREEN_PLAN.md §5): the host writes wide_spawn_req
+     * (0, or the wing's width: 72) at any time; the engine latches it into
+     * wide_spawn as the objects are cleared ($3A8032, mm6_objects_reset: a
+     * stage's start or a life's, nothing live).  0 is the ROM.  With it, the
+     * spawner and the culls ($E485) of slots 1-21 work to the 400-px view,
+     * and the draw leaves the wing objects to the wings (mm6_objects.c). */
+    uint8_t      wide_spawn_req;
+    uint8_t      wide_spawn;
     uint8_t      no_spawn;            /* MM6_NO_SPAWN (mm6_run --no-spawn 1): the spawner makes no enemy */
     int          spawn_only;          /* MM6_SPAWN_ONLY (--spawn-only n): -1 off; else only entry n of the enemies (tools/mm6_knobs.lua) */
     uint8_t      warp;                /* MM6_WARP=1 / MM6_WARP_AT (--warp 1, --warp-at): the first start from warp_at */

@@ -152,6 +152,16 @@ typedef struct Mm5Machine {
     int          mega_picture;
     int          kill_boss;
     int          log_drop;            /* the platform's (no ROM lags): a full video-write log drops, no fault */
+    /* WIDE SPAWN (docs/WIDESCREEN_PLAN.md §5): the host writes wide_spawn_req (0, or the wing width
+     * 72) at any time; the stage's start ($D311, stage_start: no enemies live) latches it into
+     * wide_spawn, which the engine tests.  0 is the ROM.  With it on, the spawner's edges and the
+     * cull (draw_slot) move wide_spawn px out (clamped to the room), objects in the wings count as
+     * on screen ($0528 bit 7: they hit and are hit), their sprites are drawn at the 16-bit X (only
+     * the pieces in the 256 window), and the 8-bit X distances the enemies' helpers return are
+     * capped at $FF.  wide_sx: draw_slot's 16-bit screen X for draw_frame (scratch). */
+    uint8_t      wide_spawn_req;
+    uint8_t      wide_spawn;
+    int16_t      wide_sx;
 } Mm5Machine;
 
 /* Power-on and MM5's RESET ($FE00) up to the scheduler's first round: the
@@ -170,6 +180,14 @@ void    mm5_wr(Mm5Machine *m, uint16_t addr, uint8_t v);
 void mm5_fault(Mm5Machine *m, uint32_t where);
 
 void mm5_machine_render(const Mm5Machine *m, uint8_t *out_rgba);
+
+/* WIDE SPAWN: the window [*lo, *hi) of screen X (the camera's 16-bit X 0) objects live in: the
+ * stock [0, 256) with m->wide_spawn 0, else wide_spawn px further out on each side but not past
+ * the current horizontal room's ends (vertical rooms and the offset ones, $46: the stock window). */
+void mm5_wide_window(const Mm5Machine *m, long *lo, long *hi);
+/* An 8-bit |distance| as the routines read it: with wide spawn the true 16-bit one capped at
+ * $FF; else `stock` (the low byte, as the ROM). */
+uint8_t mm5_wide_dist(const Mm5Machine *m, uint8_t stock, long d16);
 
 /* ---- the fixed bank (MM5's addresses) ------------------------------------ */
 /* $FF24 (async_next_frame.a) for the main thread: A = n frames (0 = 256);

@@ -229,6 +229,15 @@ static void bird_fly(Mm4Machine *m, uint8_t x)
     int c;
     mm4_move_dir_x_free(m, x);
     y = (uint8_t)(R(O_X + x) - R(0xFC));
+    if (m->wide_spawn != 0u) {                         /* WIDE SPAWN: it turns at the wide view's edges */
+        long wl, wr, rel = ((long)R(O_XHI + x) * 256L + R(O_X + x)) - ((long)R(0xF9) * 256L + R(0xFC));
+        mm4_wide_edges(m, &wl, &wr);
+        if (rel >= 256L + wr - 16L) { y = 0xFFu; }
+        else if (rel < -wl + 16L) { y = 0u; }
+        else if (rel < 0x10L) { y = 0x10u; }
+        else if (rel > 0xEFL) { y = 0xEFu; }
+        else { y = (uint8_t)rel; }
+    }
     if (R(O_DIR + x) & 1u) {
         c = y >= 0xF0u;
         if (!c) { goto on; }

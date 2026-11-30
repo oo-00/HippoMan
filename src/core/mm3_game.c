@@ -407,6 +407,7 @@ static void stage_start(Mm3Machine *m)
     mm3_objects_clear_oam(m);
     mm3_thread_wait(m);
     mm3_objects_clear(m);
+    m->wide_spawn = m->wide_spawn_req;               /* (WIDE SPAWN latched: no object out) */
     mm3_wr(m, 0xA000u, 1u);
     R(zirq_index_undo) = 0u;
     R(0x0300u) = 0u;
@@ -790,6 +791,7 @@ static void checkpoint(Mm3Machine *m, uint8_t y)
     mm3_objects_clear_oam(m);
     mm3_thread_wait(m);
     mm3_objects_clear(m);
+    m->wide_spawn = m->wide_spawn_req;               /* (WIDE SPAWN latched: no object out) */
     R(zirq_index_undo) = 0u;
     R(znametable_undo) = 0u;
     R(0x71u) = 0u;

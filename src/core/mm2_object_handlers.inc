@@ -199,7 +199,13 @@ bool mm2_type15_update_l9dce(MM2FrameState *frame, MM2ResetNmiState *nmi,
         if (ydiff < 0x10u) {
             bool facing_right = (MM2_OFLAGS(frame, slot) & 0x40u) != 0u;
             bool kill;
-            if (!facing_right) {
+            if (frame->port_wide_spawn != 0u) {
+                /* Port (WIDE SPAWN): a beam can now be live a page away
+                 * from Mega Man, so the tip is compared with the pages. */
+                long bx = (long)frame->obj_2_x_page_0450[slot] * 256L + frame->obj_2_x_hi_0470[slot];
+                long px = (long)frame->obj_x_page_0440[0] * 256L + frame->obj_x_hi_0460[0];
+                kill = !facing_right ? (bx < px) : (bx >= px);
+            } else if (!facing_right) {
                 kill = (frame->obj_2_x_hi_0470[slot] < frame->obj_x_hi_0460[0]);
             } else {
                 kill = (frame->obj_2_x_hi_0470[slot] >= frame->obj_x_hi_0460[0]);
@@ -1714,6 +1720,11 @@ static void l99a5_spawn_segments_l99a5(MM2FrameState *frame,
                 uint8_t carry1 = (xadj >= frame->z1f_scroll_x_lo) ? 1u : 0u;
                 uint8_t diff   = (uint8_t)(z03 - frame->z20_scroll_x_hi
                                            - (1u - carry1));
+                /* Port (WIDE SPAWN): kept anywhere in the wide view. */
+                if (frame->port_wide_spawn != 0u) {
+                    long r = (((long)(z03) * 256L + (long)(xadj)) - ((long)frame->z20_scroll_x_hi * 256L + frame->z1f_scroll_x_lo));
+                    diff = (uint8_t)(r < -(long)frame->port_wide_spawn || r >= 256L + (long)frame->port_wide_spawn);
+                }
                 if (diff != 0u) {
                     frame->obj_hp_0430[new_y] = 0u;
                 }

@@ -232,9 +232,20 @@ static void spawn_entry(Mm6Machine *m, uint8_t y, Mm6Regs *r)
     r->a = 0u;
 }
 
+/* Wide spawn: list entry y (pointers zs, zx: $74/$78, or $76/$7A for the
+ * entry before) a screen object ($80) past the stock edge e -- held there:
+ * slot 22 and the room ($71) change as the ROM's, at its edges. */
+static int wide_hold(Mm6Machine *m, uint8_t zs, uint8_t zx, uint8_t y, uint8_t ty, unsigned e, int right)
+{
+    unsigned wx;
+    if (m->wide_spawn == 0u || ind(m, 0x7E, ty) != 0x80u) { return 0; }
+    wx = ((unsigned)ind(m, zs, y) << 8) | ind(m, zx, y);
+    return right ? wx > e : wx < e;
+}
+
 static void spawner(Mm6Machine *m, Mm6Regs *r)
 {
-    unsigned s;
+    unsigned s, e_right, e_left;
     uint8_t y, a;
     s = (unsigned)R(0x56) + 0xFEu;
     R(0x02) = (uint8_t)s;
@@ -242,6 +253,21 @@ static void spawner(Mm6Machine *m, Mm6Regs *r)
     s = (unsigned)R(0x56) + 8u;
     R(0x00) = (uint8_t)s;
     R(0x01) = (uint8_t)(R(0x57) + (s >> 8));
+    e_right = ((unsigned)R(0x03) << 8) | R(0x02);
+    e_left  = ((unsigned)R(0x01) << 8) | R(0x00);
+    if (m->wide_spawn) {                              /* (wide spawn: the edges at the 400-px view's, 16-bit) */
+        int lo, hi;
+        long c = ((long)R(0x57) << 8) | R(0x56), e;
+        mm6_wide_window(m, &lo, &hi);
+        e = c + hi - 2;                               /* (the stock: $FE, 8 -- 2 in, 4 in from the culls) */
+        if (e > 0xFFFFL) { e = 0xFFFFL; }
+        R(0x02) = (uint8_t)e;
+        R(0x03) = (uint8_t)(e >> 8);
+        e = c + lo + 4;
+        if (e < 0L) { e = 0L; }
+        R(0x00) = (uint8_t)e;
+        R(0x01) = (uint8_t)(e >> 8);
+    }
     r->a = (uint8_t)(R(0x70) & 1u);
     if (r->a != 0u) {
         for (;;) {                                     /* $8140: ahead, to the right */
@@ -255,6 +281,7 @@ static void spawner(Mm6Machine *m, Mm6Regs *r)
                 r->a = a;
                 if (a < ind(m, 0x78, y)) { break; }
             }
+            if (wide_hold(m, 0x74, 0x78, y, y, e_right, 1)) { break; }
             J(spawn_entry(m, y, r));
             if (m->faults) { return; }
             if (++R(0x0649) == 0u) { break; }         /* (BNE: never 0 in a list) */
@@ -287,6 +314,7 @@ static void spawner(Mm6Machine *m, Mm6Regs *r)
             r->a = a;
             if (a < R(0x00)) { break; }
         }
+        if (wide_hold(m, 0x76, 0x7A, y, (uint8_t)(y - 1u), e_left, 0)) { break; }
         --y;
         J(spawn_entry(m, y, r));
         if (m->faults) { return; }

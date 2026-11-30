@@ -30,6 +30,10 @@ NES couldn't:
 
 - **No sprite flicker.** Every sprite is drawn, every frame, in all six games.
   Flip back to authentic flicker any time with `F`.
+- **Widescreen.** A 16:9 view, 400 pixels wide, in all six games: the stage
+  carries on past the NES's edges, and enemies waiting just off the old
+  screen show as faint ghosts. **WIDE - WIDE SPAWN** goes further and lets
+  them come alive at the wider edges. Set it in **MAIN SETTINGS → SCREEN**.
 - **The Mega Game.** All your loaded games on one stage select: beat a game's
   Robot Masters to open its Wily castle, which opens the next game's.
   Progress for every game is saved together.
@@ -38,6 +42,9 @@ NES couldn't:
 - **The Hippo.** Mega Man II's hero is played by a hippo (on by default,
   `H` toggles it).
 
+<p align="center">
+  <img src="docs/screenshots/widescreen-mm3.png" width="98%" alt="Needle Man's stage in widescreen, a ghost enemy waiting at the right">
+</p>
 <p align="center">
   <img src="docs/screenshots/select.png" width="49%" alt="Game select">
   <img src="docs/screenshots/mega-game-select.png" width="49%" alt="The Mega Game's stage select">
@@ -110,7 +117,10 @@ settings menu (`F1`).
 
 The window opens at the biggest whole-number scale that fits your screen
 (up to 4×) and can be resized. **MAIN SETTINGS → WINDOW SIZE** sets it from 1×
-(256×224) to 8×, and **FULLSCREEN** fills the screen.
+(256×224) to 8×, and **FULLSCREEN** fills the screen. **SCREEN** picks the
+NES's own 4:3 picture (**STANDARD**), the 16:9 view with enemies spawning as
+on the NES (**WIDE**), or the 16:9 view with enemies spawning at its wider
+edges (**WIDE - WIDE SPAWN**).
 
 Settings are stored in `%APPDATA%\mm2port\` on Windows and
 `~/.config/mm2port/` on Linux.

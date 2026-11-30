@@ -27,6 +27,8 @@ static int far_from(Mm3Machine *m, uint8_t x)
     hi = (unsigned)R(O_XSCR) - R(O_XSCR + x) - ((lo >> 8) & 1u);
     a = (uint8_t)lo;
     if (hi > 0xFFu) { a = (uint8_t)((a ^ 0xFFu) + 1u); }
+    a = mm3_wide_dist(m, a, ((long)R(O_XSCR) * 256L + R(O_X)) -
+                            ((long)R(O_XSCR + x) * 256L + R(O_X + x)));   /* (WIDE SPAWN: capped) */
     if (a >= RD(0xFB5Bu + y)) { return 1; }
     lo = (unsigned)R(O_Y) - R(O_Y + x);
     a = (uint8_t)lo;

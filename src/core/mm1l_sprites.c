@@ -63,11 +63,24 @@ static void spill(Mm1lMachine *m, uint8_t y, uint8_t tile, uint8_t attr, uint8_t
     mm3_spill_add(&m->spill, &m->ram[0x200], y, tile, attr, x);
 }
 
+/* The X _draw_object places slot x at: its X less the camera's, 8-bit
+ * ($0F) -- with wide spawn 16-bit, so an object in the wings is not drawn
+ * at its X's low byte inside the window (its parts in [0, 256) are; the
+ * rest are the wings', mm1l_wide.c).  A part at sx + its signed offset is
+ * drawn when in [0, 256): with sx 0-$FF that is the ROM's carry test. */
+static long object_sx(const Mm1lMachine *m, uint8_t x)
+{
+    if (m->wide_spawn) {
+        return ((long)R(A_OBJ_SCREEN + x) * 256L + R(A_OBJ_X + x)) - ((long)R(Z_SCREEN) * 256L + R(Z_SCREEN_X));
+    }
+    return (uint8_t)(R(A_OBJ_X + x) - R(Z_SCREEN_X));
+}
+
 /* @oam_sprites_common's loop: sprite data p (tile/attr from index y), the
- * coordinates' list c from entry r12, n parts; r10 Y, r0f X, r11 the flip,
- * r13 the priority. */
+ * coordinates' list c from entry r12, n parts; r10 Y, sx X (object_sx),
+ * r11 the flip, r13 the priority. */
 static void spill_parts(Mm1lMachine *m, uint16_t p, uint16_t c, uint8_t y, uint8_t r12, uint8_t n,
-                        uint8_t r10, uint8_t r0f, uint8_t r11, uint8_t r13)
+                        uint8_t r10, long sx, uint8_t r11, uint8_t r13)
 {
     for (; n != 0u; --n, ++r12) {
         uint8_t tile = RD(p + y), attr, yy, a, cc;
@@ -82,11 +95,11 @@ static void spill_parts(Mm1lMachine *m, uint16_t p, uint16_t c, uint8_t y, uint8
         if ((a & 0x80u) ? !cc : cc) { continue; }
         {
             uint8_t sy = (uint8_t)sum;
+            long px;
             a = r11 ? RD(0x853Au + yy) : RD(0x843Au + yy);
-            sum = (unsigned)a + r0f;
-            cc = (uint8_t)(sum >> 8);
-            if ((a & 0x80u) ? !cc : cc) { continue; }
-            spill(m, sy, tile, attr, (uint8_t)sum);
+            px = sx + (int8_t)a;
+            if (px < 0L || px > 0xFFL) { continue; }
+            spill(m, sy, tile, attr, (uint8_t)px);
         }
     }
 }
@@ -122,7 +135,7 @@ static void spill_object(Mm1lMachine *m, uint8_t x)
         if ((scr == 0x1Bu || scr == 0x1Cu || scr == 0x1Fu || scr == 0x20u) && oy >= 0xB9u) { r13 = 0x20u; }
     }
     if (x == 0u && (R(Z_MM_INVINC) & 2u)) { return; }
-    spill_parts(m, p, c, 2u, 0u, RD(p), r10, (uint8_t)(R(A_OBJ_X + x) - R(Z_SCREEN_X)),
+    spill_parts(m, p, c, 2u, 0u, RD(p), r10, object_sx(m, x),
                 (uint8_t)(R(A_OBJ_FLAG + x) & 0x40u), r13);
 }
 
@@ -180,6 +193,7 @@ static int draw_object(Mm1lMachine *m)
 {
     uint8_t x = R(0x0C), y, a, id;
     uint16_t p;
+    long sx;
     a = R(A_OBJ_Y + x);
     if (a == 0xF8u) { return 0; }
     R(0x10) = a;
@@ -236,6 +250,7 @@ static int draw_object(Mm1lMachine *m)
     }
     y = 2u;
     R(0x0F) = (uint8_t)(R(A_OBJ_X + x) - R(Z_SCREEN_X));
+    sx = object_sx(m, x);                              /* (R(0x0F), or with wide spawn 16-bit) */
     R(0x11) = (uint8_t)(R(A_OBJ_FLAG + x) & 0x40u);
     oam_priority_set(m, x);
     x = R(0x0D);
@@ -259,21 +274,21 @@ static int draw_object(Mm1lMachine *m)
             R(OAM_Y + x) = 0xF8u;                      /* @object_hidden */
             y = R(0x0D);
         } else {
+            long px;
             R(OAM_Y + x) = (uint8_t)s;
             a = R(0x11) ? RD(0x853Au + yy) : RD(0x843Au + yy);
-            s = (unsigned)a + R(0x0F);
-            c = (uint8_t)(s >> 8);
-            if ((a & 0x80u) ? !c : c) {
+            px = sx + (int8_t)a;                       /* (the ROM's carry test, a + $0F) */
+            if (px < 0L || px > 0xFFL) {
                 R(OAM_Y + x) = 0xF8u;
                 y = R(0x0D);
             } else {
-                R(OAM_X + x) = (uint8_t)s;
+                R(OAM_X + x) = (uint8_t)px;
                 y = R(0x0D);
                 x = (uint8_t)(x + 4u);
                 if (x == 0xFCu) {                      /* @max */
                     if (mm3_video_nolimit && R(0x0E) > 1u) {   /* (host-only: the object's rest) */
                         spill_parts(m, p, (uint16_t)(R(0x02) | R(0x03) << 8), y, (uint8_t)(R(0x12) + 1u),
-                                    (uint8_t)(R(0x0E) - 1u), R(0x10), R(0x0F), R(0x11), R(0x13));
+                                    (uint8_t)(R(0x0E) - 1u), R(0x10), sx, R(0x11), R(0x13));
                     }
                     return 1;
                 }

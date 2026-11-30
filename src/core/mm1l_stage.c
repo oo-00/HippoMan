@@ -383,6 +383,7 @@ void mm1l_init_regular(Mm1lMachine *m)
     mm1l_init_sprites(m, 0u, 0x40u);
     R(Z_SPRITES_PTR) = 0x20u;
     mm1l_init_enemies_special_blockset(m);
+    m->wide_spawn = m->wide_spawn_req;                 /* (host: wide spawn taken here: slots 1-$1F just emptied) */
     mm1l_track_queue(m, RD(0x9394u + R(Z_STAGE)));   /* stages_track_queue_table */
     R(A_OBJ_X) = 0x80u;
     R(Z_OBJ_X) = 0x80u;

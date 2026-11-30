@@ -222,6 +222,7 @@ static int burst(Mm6Machine *m, uint8_t x, uint16_t pc, Mm6Co *co, Mm6Regs *r)
             d = (unsigned)R(0x0486) - R(O_X + x);
             a = (uint8_t)d;
             if (a & 0x80u) { a = (uint8_t)((a ^ 0xFFu) + 1u + (d > 0xFFu ? 0u : 1u)); }
+            a = mm6_l_wide_dx(m, x, a);               /* (wide spawn: no 8-bit wrap) */
             d = (unsigned)a << 2;
             R(O_T1 + x) = (uint8_t)d;
             R(O_T0 + x) = (uint8_t)(d >> 8);

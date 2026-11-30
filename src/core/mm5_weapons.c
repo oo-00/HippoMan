@@ -579,7 +579,8 @@ static uint8_t dist_to(Mm5Machine *m, uint8_t x, uint8_t y)
     uint8_t a = (uint8_t)(O(MM5_O_XLO, y) - O(MM5_O_XLO, x));
     unsigned b = O(MM5_O_XLO, y) < O(MM5_O_XLO, x);
     if ((unsigned)O(MM5_O_XHI, y) < (unsigned)O(MM5_O_XHI, x) + b) { a = (uint8_t)((a ^ 0xFFu) + 1u); }
-    return a;
+    return mm5_wide_dist(m, a, ((long)O(MM5_O_XHI, y) * 256L + O(MM5_O_XLO, y)) -
+                               ((long)O(MM5_O_XHI, x) * 256L + O(MM5_O_XLO, x)));   /* (WIDE SPAWN: capped) */
 }
 
 /* $1DB783: the nearest target (hittable, on the screen: the larger of its

@@ -192,6 +192,34 @@ void mm5_snap_up(Mm5Machine *m, uint8_t x)
     R(0x11) = keep;
 }
 
+/* ---- WIDE SPAWN (mm5_machine.h; docs/WIDESCREEN_PLAN.md §5) --------------------- */
+
+void mm5_wide_window(const Mm5Machine *m, long *lo, long *hi)
+{
+    const uint8_t *ram = m->ram;
+    long     w = m->wide_spawn, cam, first, last;
+    *lo = 0L;
+    *hi = 256L;
+    if (w == 0L) { return; }
+    if (ram[0x26] >= 0x10u || ram[0x46] != 0u || (ram[0x29] & 0xC0u) != 0u) { return; }
+    cam   = (long)ram[0xF9] * 256L + ram[0xFC];
+    first = (long)(uint8_t)(ram[0xF9] - ram[0x2B]);
+    last  = first + ram[0x2A];
+    first = first * 256L - cam;                       /* the room's ends, on the screen */
+    last  = (last + 1L) * 256L - cam;
+    *lo = -w > first ? -w : first;
+    *hi = 256L + w < last ? 256L + w : last;
+    if (*lo > 0L) { *lo = 0L; }                       /* never narrower than the ROM's */
+    if (*hi < 256L) { *hi = 256L; }
+}
+
+uint8_t mm5_wide_dist(const Mm5Machine *m, uint8_t stock, long d16)
+{
+    if (m->wide_spawn == 0u) { return stock; }
+    if (d16 < 0L) { d16 = -d16; }
+    return d16 > 0xFFL ? 0xFFu : (uint8_t)d16;
+}
+
 /* ---- the sprite renderer ---------------------------------------------------- */
 
 /* ---- the "no flicker" spill (mm3_video.h) ------------------------------------
@@ -235,6 +263,10 @@ static void spill_parts(Mm5Machine *m, unsigned p, unsigned off, uint8_t y, uint
             if (R(0x10) & 0x40u) { d = (uint8_t)(0xF8u - d); }
             s = (unsigned)R(0x13) + d;
             hide = (d & 0x80u) ? (s <= 0xFFu) : (s > 0xFFu);
+            if (m->wide_spawn != 0u) {                 /* WIDE SPAWN: the 16-bit X, the window's pieces */
+                long px = (long)m->wide_sx + (int8_t)d;
+                hide = px < 0L || px > 0xFFL;
+            }
             if (!hide) { mm3_spill_add(&m->spill, &m->ram[0x200], yy, tile, attr, (uint8_t)s); }
         }
         if ((int8_t)--c < 0) { return; }
@@ -404,6 +436,10 @@ static uint8_t draw_frame(Mm5Machine *m, uint8_t frame, int half)
             s = (unsigned)R(0x13) + R(0x07);
             R(0x0203u + x) = (uint8_t)s;
             hide = (R(0x07) & 0x80u) ? (s <= 0xFFu) : (s > 0xFFu);
+            if (m->wide_spawn != 0u) {                 /* WIDE SPAWN: the 16-bit X -- a wing object's */
+                long px = (long)m->wide_sx + (int8_t)R(0x07);   /* pieces in the window only */
+                hide = px < 0L || px > 0xFFL;
+            }
             if (hide) {
                 R(0x0200u + x) = 0xF8u;               /* $FE201 */
             } else {
@@ -492,6 +528,22 @@ static uint8_t draw_slot(Mm5Machine *m, uint8_t x, uint8_t y)
     c = (uint8_t)(d <= 0xFFu);                        /* the SBC's carry: no borrow */
     hi = (uint8_t)(O(MM5_O_XHI, x) - R(0xF9) - (c ? 0u : 1u));
     c = (uint8_t)((unsigned)O(MM5_O_XHI, x) >= (unsigned)R(0xF9) + (c ? 0u : 1u));
+    if (m->wide_spawn != 0u) {                         /* WIDE SPAWN: the 16-bit X against the wide window */
+        long rel = ((long)O(MM5_O_XHI, x) * 256L + O(MM5_O_XLO, x)) - ((long)R(0xF9) * 256L + R(0xFC));
+        long lo, whi;
+        mm5_wide_window(m, &lo, &whi);
+        m->wide_sx = (int16_t)(rel < -0x7FFFL ? -0x7FFFL : rel > 0x7FFFL ? 0x7FFFL : rel);
+        if (rel >= lo && rel < whi) {
+            hi = 0u;                                  /* in the view: as on the screen */
+        } else {
+            long dd = rel < lo ? lo - rel : rel - whi;   /* past the edge, as the ROM's $30 test */
+            if (!(O(MM5_O_FLAGS, x) & 0x08u)) { return slot_gone(m, x, y); }
+            if (dd >= 0x30L) { goto below; }
+            if (O(MM5_O_YHI, x) == 0u) { return draw_anim(m, x, y); }
+            if (!(O(MM5_O_YHI, x) & 0x80u)) { goto below; }
+            goto above;
+        }
+    }
     if (hi != 0u) {
         uint8_t a;
         if (!(O(MM5_O_FLAGS, x) & 0x08u)) { return slot_gone(m, x, y); }

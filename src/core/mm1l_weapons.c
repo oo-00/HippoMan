@@ -675,6 +675,13 @@ static int check_collide(Mm1lMachine *m, uint8_t mask, uint8_t x)
     R(0x0D) = a;
     if ((uint8_t)(R(A_OBJ_Y + x) - R(0x0D)) >= R(0x02)) { return 0; }
     if ((uint8_t)(R(A_OBJ_Y + x) + R(0x0D)) < R(0x03)) { return 0; }
+    if (m->wide_spawn) {                               /* (wide spawn: 16-bit, a wing object in, the box's 16-bit edges) */
+        long d = mm1l_wide_sx(m, x);
+        R(0x0C) = (uint8_t)d;
+        if (d - R(0x0E) > m->wide_box_r) { return 0; }
+        if (d + R(0x0E) < m->wide_box_l) { return 0; }
+        return 1;
+    }
     s = (unsigned)R(A_OBJ_X + x) - R(Z_SCREEN_X);
     R(0x0C) = (uint8_t)s;
     if ((uint8_t)(R(A_OBJ_SCREEN + x) - R(Z_SCREEN) - ((s >> 8) & 1u)) != 0u) { return 0; }
@@ -707,6 +714,10 @@ static int check_collision(Mm1lMachine *m)
     R(0x03) = (uint8_t)(a - R(0x02));
     R(0x02) = (uint8_t)(R(0x02) << 1);
     R(0x02) = (uint8_t)(R(0x03) + R(0x02));
+    if (m->wide_spawn) {                               /* (wide spawn: the shot's box 16-bit) */
+        m->wide_box_l = (int16_t)(mm1l_wide_sx(m, x) - R(0x01));
+        m->wide_box_r = (int16_t)(m->wide_box_l + 2 * R(0x01));
+    }
     R(0x00) = (uint8_t)((uint8_t)(R(A_OBJ_X + x) - R(Z_SCREEN_X)) - R(0x01));
     R(0x01) = (uint8_t)(R(0x01) << 1);
     R(0x01) = (uint8_t)(R(0x00) + R(0x01));
@@ -876,6 +887,10 @@ void mm1l_check_megaman_damaged(Mm1lMachine *m)
     unsigned s;
     R(0x00) = (uint8_t)((uint8_t)(R(A_OBJ_X) - R(Z_SCREEN_X)) - 7u);
     R(0x01) = (uint8_t)(R(0x00) + 0x0Eu);
+    if (m->wide_spawn) {                               /* (wide spawn: Mega Man's box 16-bit) */
+        m->wide_box_l = (int16_t)(mm1l_wide_sx(m, 0u) - 7);
+        m->wide_box_r = (int16_t)(m->wide_box_l + 0x0E);
+    }
     R(0x03) = (uint8_t)(R(A_OBJ_Y) - 0x0Bu);
     R(0x02) = (uint8_t)(R(0x03) + 0x16u);
     if (R(Z_MM_INVINC) == 0u && R(Z_BOSS_AI) >= 5u && check_collide(m, F_COLLIDE_MM, 1u)) {

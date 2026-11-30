@@ -34,6 +34,14 @@ void mm6_obj_init(Mm6Machine *m, uint8_t x, uint16_t site);
 /* $E485: slot X off the camera's screen (below $F8, or 4 in from its
  * left edge): the carry.  *a: A as it leaves. */
 int mm6_offscreen(Mm6Machine *m, uint8_t x, uint8_t *a);
+/* Wide spawn (m->wide_spawn != 0): the live window, screen X from the
+ * camera ($57:$56): [*lo, *hi).  Each side is the wing's (72 px) as far as
+ * the room ($71: mm6_wide.c's room()) goes; where it ends at the camera,
+ * $E485's own edge (4 / 256). */
+void mm6_wide_window(const Mm6Machine *m, int *lo, int *hi);
+/* With m->wide_spawn, $E485's X test of slots 1-21 by mm6_wide_window:
+ * 1 off, 0 on, -1 not this slot's (the stock test stands). */
+int mm6_wide_off(const Mm6Machine *m, uint8_t x);
 /* $E4A7: slot X at place Y ($E4B9/$E4C2). */
 void mm6_place(Mm6Machine *m, uint8_t x, uint8_t y);
 /* Bank $3A $81F0 (far $41): slot X a new object of type Y.  r out. */

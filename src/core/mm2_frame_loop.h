@@ -541,6 +541,13 @@ typedef struct MM2FrameState {
      * not coincide. */
     uint8_t hc_beam_pct;
     uint8_t hc_beam_accum;
+    /* Port field, NOT a lift: widescreen's WIDE SPAWN (docs/WIDESCREEN_PLAN.md
+     * §5).  0 = the ROM.  Nonzero = the wing width in pixels: enemies spawn
+     * and despawn that far outside the 256 window, and every X compare that
+     * the ROM makes in 8 bits (it can, because nothing lives off-screen) is
+     * made page-aware.  Every changed site reads it as `stock + wide`, so 0
+     * is the ROM to the byte.  Latched by the host between stages. */
+    uint8_t port_wide_spawn;
 
     /* Which objects the current L925B pass is for.  0 = a normal frame (no
      * filtering, the ROM path); 1 = the extra WORLD pass (skip beams);
@@ -1286,6 +1293,47 @@ bool mm2_sprite_emit_check_rev_lcf41(
  * Boss palette attr = $03 if mode $08/$0D (Wily), else $01. */
 void mm2_draw_energy_bars_lcf5d(MM2FrameState *frame, MM2ResetNmiState *nmi);
 
+/* Widescreen (docs/WIDESCREEN_PLAN.md §3.3): the sprite tiles of the live
+ * objects that fall OUTSIDE the 256 window -- the pieces the ROM's emit
+ * (LCE69) clips, and whole objects alive off-screen -- at their 16-bit view
+ * X (0 = the window's left edge; negative = the left wing).  Only tiles that
+ * reach into [-wing, 0) or [256, 256 + wing) are listed.  Each object's
+ * current shape, palette and flip are read exactly as LCC77 reads them, but
+ * nothing is written: no animation tick, no retirement, no OAM, no lag.
+ * Returns the count (at most max). */
+#define MM2_WIDE_GHOST_ALPHA 128u   /* a ghost's opacity (/255), §4 */
+
+typedef struct {
+    int16_t x;       /* view X, the window's left edge at 0 */
+    uint8_t y;       /* OAM Y (drawn from y + 1) */
+    uint8_t tile;
+    uint8_t attr;
+    uint8_t slot;    /* the object (0-31) the tile belongs to; $FF a ghost */
+    uint8_t alpha;   /* 0: a real sprite, drawn in the wings only; else a
+                      * ghost, blended at alpha/255 anywhere in the view */
+} MM2WideSprite;
+
+unsigned mm2_wide_sprites(const MM2FrameState *frame, const MM2ResetNmiState *nmi,
+                          const uint8_t *bank0a, size_t bank0a_len, int wing,
+                          MM2WideSprite *out, unsigned max);
+
+/* WIDE SPAWN: |object X - player X| with the pages (slot 0-31). */
+long mm2_wide_dx(const MM2FrameState *frame, uint8_t slot);
+
+/* Every sprite tile of one live object (slot 0-31) as LCC77 would draw it
+ * this frame, at view X (the window's left edge at 0); 0 when it draws none. */
+unsigned mm2_wide_slot_tiles(const MM2FrameState *frame, const MM2ResetNmiState *nmi,
+                             const uint8_t *bank0a, size_t bank0a_len, uint8_t slot,
+                             MM2WideSprite *out, unsigned max);
+
+/* The ghosts (§4): the enemies of the two spawn tables ($B600 stream, LD753;
+ * $BA00 stream, LD7CC) whose spawn point lies out in the wings and that the
+ * ROM would spawn there (not held in a slot, not taken for good), as their
+ * type's first shape.  slot is $FF.  Tiles may reach into the window. */
+unsigned mm2_wide_ghosts(const MM2FrameState *frame, const uint8_t *zone_bank, size_t zone_len,
+                         const uint8_t *bank0a, size_t bank0a_len, int wing,
+                         MM2WideSprite *out, unsigned max);
+
 /* LCC77 ($CC77): sprite/OAM draw — animate all 32 object slots, draw energy bars.
  * ROM: bank $0A → LCC6C (clear OAM to $F8) → slot scans (LCDE7/LCEF9) →
  *      LCF5D (player/boss energy bars) → LCCE5 (zone-1 Y-flip fixup) → bank $0E.
@@ -1483,6 +1531,7 @@ void mm2_div16_lc874(uint8_t div_lo, uint8_t div_hi,
  * Returns the obj_size_04f0 value for the first matching hitbox entry,
  * or 0 if no match. Zero stubs. */
 uint8_t mm2_hitbox_scan_lcba2(const MM2FrameState *frame, uint8_t z08, uint8_t z0a);
+uint8_t mm2_hitbox_scan_lcba2_pg(const MM2FrameState *frame, uint8_t z08, unsigned page, uint8_t z0a);
 
 /* LD332 ($D332): hazard-respawn sequence init.
  * Called by LE55A when a hazard kills the player.

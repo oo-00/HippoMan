@@ -352,7 +352,7 @@ void mm2_hitbox_dir_scan_le3ed(MM2FrameState *frame, uint8_t slot,
         /* LCBA2 scans the entity-hitbox table, then falls through to LCBC3's
          * level-tile probe when nothing matches; the C splits the two, so
          * replicate the fall-through here (a ceiling is a tile, not an entity). */
-        result1 = mm2_hitbox_scan_lcba2(frame, x_hi_adj, y_adj);
+        result1 = mm2_hitbox_scan_lcba2_pg(frame, x_hi_adj, x_page_adj, y_adj);
         if (result1 == 0u) {
             result1 = mm2_wall_collision_lcbc3(frame, x_hi_adj, x_page_adj,
                                                y_adj, y_page, frame->collision_bank_16k);
@@ -378,7 +378,7 @@ void mm2_hitbox_dir_scan_le3ed(MM2FrameState *frame, uint8_t slot,
         }
         /* ROM reloads $08=$0460,x / $09=$0440,x (object's own X, NOT the pass-1
          * facing-adjusted probe) before the pass-2 scan; LCBA2 → LCBC3 again. */
-        result2 = mm2_hitbox_scan_lcba2(frame, frame->obj_x_hi_0460[slot], y_adj2);
+        result2 = mm2_hitbox_scan_lcba2_pg(frame, frame->obj_x_hi_0460[slot], frame->obj_x_page_0440[slot], y_adj2);
         if (result2 == 0u) {
             result2 = mm2_wall_collision_lcbc3(frame, frame->obj_x_hi_0460[slot],
                                                frame->obj_x_page_0440[slot],
@@ -1102,7 +1102,7 @@ uint8_t mm2_hitbox_wallscan_lcc63(MM2FrameState *frame,
     /* LCBA2: entity-hitbox scan.
      * When z55_hitbox_count == 0 (common in boss battle), the loop
      * immediately falls through to LCBC3 returning 0. */
-    r = mm2_hitbox_scan_lcba2(frame, z08, z0a);
+    r = mm2_hitbox_scan_lcba2_pg(frame, z08, z09, z0a);
     if (r != 0u) { return r; }
 
     /* LCBC3: tile-map wall collision. */

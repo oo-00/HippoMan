@@ -608,8 +608,9 @@ static int stage_start(Mm4Machine *m)
     R(0x97) = 4u;
     mm4_clear_oam(m);
     mm4_clear_slots(m);
+    m->wide_spawn = m->wide_spawn_req;                 /* WIDE SPAWN latched: no slot live */
     mm4_thread_wait(m);
-    mm4_front_reset_vars(m);                           /* bank $39 $8006 */
+    mm4_front_reset_vars(m);                          /* bank $39 $8006 */
     R(0x2A) = R(0xF9) = R(0x0348) = R(0x45) = R(0x46) = R(0x47) = R(0x48) = R(0x1F);
     if (R(0x1F) != 0u) {                               /* a checkpoint's place */
         R(0x00) = (uint8_t)(R(0x1F) << 2);

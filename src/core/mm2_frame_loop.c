@@ -1046,6 +1046,11 @@ bool mm2_object_step_leeef(MM2FrameState *state, uint8_t slot) {
          * bne LEF8C (hi != 0 = different page); cmp #$08 / bcc LEF8C (< 8 = off left) */
         x_rel16 = (uint16_t)((uint16_t)(((uint16_t)x_pg << 8) | x_hi)
                             - (uint16_t)(((uint16_t)state->z20_scroll_x_hi << 8) | state->z1f_scroll_x_lo));
+        if (state->port_wide_spawn != 0u) {         /* WIDE SPAWN: the same edges, w further out */
+            long rel = (long)(int16_t)x_rel16, w = state->port_wide_spawn;
+            if (rel < 8L - w || rel >= 256L + w) { goto deactivate; }
+            return false;
+        }
         if ((uint8_t)(x_rel16 >> 8) != 0u) {
             goto deactivate;
         }
@@ -1071,6 +1076,11 @@ bool mm2_object_step_leeef(MM2FrameState *state, uint8_t slot) {
         /* Screen cull right: same relative calc; cmp #$F8 / bcs LEF8C (>= $F8 = off right) */
         x_rel16 = (uint16_t)((uint16_t)(((uint16_t)x_pg << 8) | x_hi)
                             - (uint16_t)(((uint16_t)state->z20_scroll_x_hi << 8) | state->z1f_scroll_x_lo));
+        if (state->port_wide_spawn != 0u) {
+            long rel = (long)(int16_t)x_rel16, w = state->port_wide_spawn;
+            if (rel < -w || rel >= 248L + w) { goto deactivate; }
+            return false;
+        }
         if ((uint8_t)(x_rel16 >> 8) != 0u) {
             goto deactivate;
         }
@@ -1347,7 +1357,7 @@ static void mm2_weapon_proj_dispatch_ldcf1(void *user, uint8_t slot)
             }
             /* $CBA2 = entity-hitbox scan, then level tile-map collision. The
              * hitbox scan alone never sees a wall — the tile probe does. */
-            res = mm2_hitbox_scan_lcba2(frame, px_lo, probe_y);
+            res = mm2_hitbox_scan_lcba2_pg(frame, px_lo, px_pg, probe_y);
             if (res == 0u) {
                 res = mm2_wall_collision_lcbc3(frame, px_lo, px_pg, probe_y, 0u,
                                                frame->collision_bank_16k);
@@ -1355,7 +1365,7 @@ static void mm2_weapon_proj_dispatch_ldcf1(void *user, uint8_t slot)
             solid = k_e14f_solid[res & 0x0Fu];
             if (!solid) {
                 probe_y = (uint8_t)(probe_y + 0x10u);              /* probe objY+8 */
-                res = mm2_hitbox_scan_lcba2(frame, px_lo, probe_y);
+                res = mm2_hitbox_scan_lcba2_pg(frame, px_lo, px_pg, probe_y);
                 if (res == 0u) {
                     res = mm2_wall_collision_lcbc3(frame, px_lo, px_pg, probe_y, 0u,
                                                    frame->collision_bank_16k);
@@ -3282,6 +3292,7 @@ static bool lce69_emit(MM2FrameState *frame, uint8_t slot,
     uint8_t  hflip;
     uint8_t  read_idx;
     uint16_t oam;     /* wide byte cursor; == the ROM's $06 below 256 */
+    long     wide_ox = 0;
 
     tile_count = lce69_rd(bank0a, bank0a_len, shape_addr);
     off_index  = lce69_rd(bank0a, bank0a_len, (uint16_t)(shape_addr + 1u));
@@ -3292,6 +3303,14 @@ static bool lce69_emit(MM2FrameState *frame, uint8_t slot,
 
     /* screenX = objX(hi) - scrollX(lo); ROM discards the page-byte subtract. */
     screen_x = (uint8_t)(lcc77_slot_x_hi(frame, slot) - frame->z1f_scroll_x_lo);
+    /* WIDE SPAWN: objects live off the window, so the page counts (the ROM
+     * can drop it only because nothing lives off-screen).  wide_ox is the
+     * object's 16-bit window X; tiles outside the window are the wing's. */
+    if (frame->port_wide_spawn != 0u) {
+        uint8_t pg = (slot < 16u) ? frame->obj_x_page_0440[slot] : frame->obj_2_x_page_0450[slot - 16u];
+        wide_ox = (long)pg * 256L + lcc77_slot_x_hi(frame, slot)
+                - ((long)frame->z20_scroll_x_hi * 256L + frame->z1f_scroll_x_lo);
+    }
     screen_y = lcc77_slot_y_hi(frame, slot);
     hflip    = (uint8_t)(lcc77_slot_active_flags(frame, slot) & 0x40u);
 
@@ -3343,6 +3362,10 @@ static bool lce69_emit(MM2FrameState *frame, uint8_t slot,
         /* ROM signed clip: positive offset on-screen iff no carry; negative
          * (bit7) offset on-screen iff carry (wrapped back into 0..255). */
         onscreen = (xoff & 0x80u) ? (xsum >= 0x100u) : (xsum < 0x100u);
+        if (frame->port_wide_spawn != 0u) {
+            long tx = wide_ox + (long)(int8_t)xoff;
+            onscreen = (tx >= 0L && tx < 256L);
+        }
         if (onscreen) {
             oam_store(frame, (uint16_t)(oam + 3u), (uint8_t)(xsum & 0xFFu));
             oam += 4u;
@@ -3368,6 +3391,204 @@ static bool lce69_emit(MM2FrameState *frame, uint8_t slot,
     }
     oam_cursor_set(frame, oam);
     return false;
+}
+
+static const uint8_t *k_ld753_hp_d805;   /* LD77C's flags table, bound below */
+
+/* WIDE SPAWN: |object X - player X| with the pages (slot 0-31, as LCC77
+ * numbers them).  The ROM's 8-bit distances are right only while both are
+ * inside one 256 window. */
+long mm2_wide_dx(const MM2FrameState *frame, uint8_t slot)
+{
+    long ox = (slot < 16u)
+            ? (long)frame->obj_x_page_0440[slot] * 256L + frame->obj_x_hi_0460[slot]
+            : (long)frame->obj_2_x_page_0450[slot - 16u] * 256L + frame->obj_2_x_hi_0470[slot - 16u];
+    long px = (long)frame->obj_x_page_0440[0] * 256L + frame->obj_x_hi_0460[0];
+    return (ox > px) ? ox - px : px - ox;
+}
+
+/* WIDE SPAWN: the current dispatch's object (set B when
+ * obj_dispatch_secondary) as a signed 16-bit screen X, what z2f:z2e is for an
+ * enemy -- for the 8-bit compares that alias an object in a wing onto the
+ * window.  wide_sat: |d| capped at $FF, the 8-bit distance the ROM's tests
+ * read. */
+static long wide_relx(const MM2FrameState *frame, uint8_t slot)
+{
+    long ox = (frame->obj_dispatch_secondary != 0u)
+            ? (long)frame->obj_2_x_page_0450[slot & 15u] * 256L + frame->obj_2_x_hi_0470[slot & 15u]
+            : (long)frame->obj_x_page_0440[slot & 15u] * 256L + frame->obj_x_hi_0460[slot & 15u];
+    return ox - ((long)frame->z20_scroll_x_hi * 256L + frame->z1f_scroll_x_lo);
+}
+
+static uint8_t wide_sat(long d)
+{
+    if (d < 0L) { d = -d; }
+    return (uint8_t)(d > 0xFFL ? 0xFFu : (unsigned)d);
+}
+
+/* Widescreen (mm2_frame_loop.h, docs/WIDESCREEN_PLAN.md §3.3-§4).  All of
+ * these mirror lce69_emit's reads with a 16-bit screen X and write nothing. */
+
+/* Every tile of one shape record at object view position (ox, oy). */
+static unsigned wide_shape_tiles(const uint8_t *bank0a, size_t len, uint16_t shape_addr,
+                                 long ox, uint8_t oy, uint8_t hflip, uint8_t pal, int zone1,
+                                 uint8_t slot, MM2WideSprite *out, unsigned max)
+{
+    uint8_t  tile_count = lce69_rd(bank0a, len, shape_addr);
+    uint8_t  off_index  = lce69_rd(bank0a, len, (uint16_t)(shape_addr + 1u));
+    uint16_t off_addr   = (uint16_t)(((uint16_t)lce69_rd(bank0a, len, (uint16_t)(0x8500u + off_index)) << 8)
+                                     | lce69_rd(bank0a, len, (uint16_t)(0x8400u + off_index)));
+    uint8_t  read_idx;
+    unsigned n = 0u;
+
+    for (read_idx = 2u; tile_count > 0u && n < max; --tile_count, read_idx = (uint8_t)(read_idx + 2u)) {
+        uint8_t tile = lce69_rd(bank0a, len, (uint16_t)(shape_addr + read_idx));
+        uint8_t yoff = lce69_rd(bank0a, len, (uint16_t)(off_addr + read_idx));
+        uint8_t attr = lce69_rd(bank0a, len, (uint16_t)(shape_addr + read_idx + 1u));
+        uint8_t xoff = lce69_rd(bank0a, len, (uint16_t)(off_addr + read_idx + 1u));
+        if (pal != 0u) { attr = (uint8_t)((attr & 0xF0u) | pal); }
+        attr ^= hflip;
+        if (zone1) { attr |= 0x20u; }                     /* LCCE5's zone-1 pass */
+        if (hflip) { xoff = lce69_rd(bank0a, len, (uint16_t)(0x8600u + xoff)); }
+        out[n].x    = (int16_t)(ox + (long)(int8_t)xoff);
+        out[n].y    = (uint8_t)(yoff + oy);
+        out[n].tile = tile;
+        out[n].attr = attr;
+        out[n].slot = slot;
+        out[n].alpha = 0u;
+        ++n;
+    }
+    return n;
+}
+
+unsigned mm2_wide_slot_tiles(const MM2FrameState *frame, const MM2ResetNmiState *nmi,
+                             const uint8_t *bank0a, size_t bank0a_len, uint8_t slot,
+                             MM2WideSprite *out, unsigned max)
+{
+    uint8_t  flags, shape, pal = 0u;
+    uint16_t shape_addr;
+    long     cam, ox;
+
+    if (frame == NULL || nmi == NULL || bank0a == NULL || out == NULL || slot >= 32u) { return 0u; }
+    flags = lcc77_slot_active_flags(frame, slot);
+    if (!(flags & 0x80u)) { return 0u; }
+    if (slot == 0u && (frame->zf9_player_blink ||
+                       (frame->z4b_blink_ctr != 0u && (nmi->znmi_frame & 0x02u)))) {
+        return 0u;
+    }
+    if (slot >= 16u && (flags & 0x20u)) { return 0u; }   /* drawn by other means */
+    /* allow_deact 0: the peek writes nothing */
+    shape = (slot < 16u)
+          ? lcc77_anim_peek_ex((MM2FrameState *)frame, slot, k_anim_lo_lf900, k_anim_hi_lfa00, 0u)
+          : lcc77_anim_peek_ex((MM2FrameState *)frame, slot, k_anim_lo_lf980, k_anim_hi_lfa80, 0u);
+    if (shape == 0u) { return 0u; }
+    if (slot < 16u) {
+        shape_addr = (uint16_t)(((uint16_t)lce69_rd(bank0a, bank0a_len, (uint16_t)(0x8200u + shape)) << 8)
+                                | lce69_rd(bank0a, bank0a_len, (uint16_t)(0x8000u + shape)));
+    } else {
+        shape_addr = (uint16_t)(((uint16_t)lce69_rd(bank0a, bank0a_len, (uint16_t)(0x8300u + shape)) << 8)
+                                | lce69_rd(bank0a, bank0a_len, (uint16_t)(0x8100u + shape)));
+        pal = lcc77_slot_palette(frame, slot);
+    }
+    cam = (long)frame->z20_scroll_x_hi * 256L + frame->z1f_scroll_x_lo;
+    ox  = (long)((slot < 16u) ? frame->obj_x_page_0440[slot] : frame->obj_2_x_page_0450[slot - 16u]) * 256L
+        + lcc77_slot_x_hi(frame, slot) - cam;
+    return wide_shape_tiles(bank0a, bank0a_len, shape_addr, ox, lcc77_slot_y_hi(frame, slot),
+                            (uint8_t)(flags & 0x40u), pal, frame->z2a_zone == 1u, slot, out, max);
+}
+
+unsigned mm2_wide_sprites(const MM2FrameState *frame, const MM2ResetNmiState *nmi,
+                          const uint8_t *bank0a, size_t bank0a_len, int wing,
+                          MM2WideSprite *out, unsigned max)
+{
+    MM2WideSprite t[64];
+    unsigned      n = 0u, k, m;
+    uint8_t       slot;
+
+    for (slot = 0u; slot < 32u; ++slot) {
+        m = mm2_wide_slot_tiles(frame, nmi, bank0a, bank0a_len, slot, t, 64u);
+        for (k = 0u; k < m && n < max; ++k) {
+            long x = t[k].x;
+            if (!(x < 0L || x + 8L > 256L)) { continue; }     /* wholly in the window: the ROM drew it */
+            if (x + 8L <= -(long)wing || x >= 256L + wing) { continue; }
+            out[n++] = t[k];
+        }
+    }
+    return n;
+}
+
+/* One spawn-table entry as a ghost: its type's first shape, as LD77C would
+ * start it (flags $D805, animation step 0, no palette override). */
+static unsigned wide_ghost_entry(const MM2FrameState *frame, const uint8_t *bank0a, size_t len,
+                                 long cam, uint8_t page, uint8_t x, uint8_t y, uint8_t type,
+                                 MM2WideSprite *out, unsigned max)
+{
+    uint8_t  flags = k_ld753_hp_d805[type];
+    uint16_t anim_addr = (uint16_t)(((uint16_t)k_anim_hi_lfa80[type] << 8) | k_anim_lo_lf980[type]);
+    uint8_t  shape;
+    uint16_t shape_addr;
+
+    unsigned n, k;
+
+    if (!(flags & 0x80u) || (flags & 0x20u)) { return 0u; }
+    if (anim_addr < 0xFB00u) { return 0u; }
+    shape = k_anim_data_fb00[anim_addr - 0xFB00u + 2u];
+    if (shape == 0u) { return 0u; }
+    shape_addr = (uint16_t)(((uint16_t)lce69_rd(bank0a, len, (uint16_t)(0x8300u + shape)) << 8)
+                            | lce69_rd(bank0a, len, (uint16_t)(0x8100u + shape)));
+    n = wide_shape_tiles(bank0a, len, shape_addr, (long)page * 256L + x - cam, y,
+                         (uint8_t)(flags & 0x40u), 0u, frame->z2a_zone == 1u, 0xFFu, out, max);
+    for (k = 0u; k < n; ++k) { out[k].alpha = MM2_WIDE_GHOST_ALPHA; }
+    return n;
+}
+
+unsigned mm2_wide_ghosts(const MM2FrameState *frame, const uint8_t *zone_bank, size_t zone_len,
+                         const uint8_t *bank0a, size_t bank0a_len, int wing,
+                         MM2WideSprite *out, unsigned max)
+{
+    unsigned n = 0u;
+    long     cam;
+    int      side;
+
+    if (frame == NULL || zone_bank == NULL || zone_len < 0x4000u || bank0a == NULL || out == NULL) {
+        return 0u;
+    }
+    cam = (long)frame->z20_scroll_x_hi * 256L + frame->z1f_scroll_x_lo;
+
+    /* The horizontal stream ($B600-$B900, LD753): z49 is the next entry past
+     * the right edge (cam + 255), z48 the first at or past the left edge.
+     * Entries out to the wide edges that LD753 would spawn (no slot holds
+     * their index in $0100) are the ghosts. */
+    for (side = 0; side < 2; ++side) {
+        int i = side ? (int)frame->z49_tile_left : (int)frame->z48_tile_right - 1;
+        for (; i >= 0 && i < 0xFF; i += side ? 1 : -1) {
+            long ex = (long)zone_bank[0x3600u + (unsigned)i] * 256L + zone_bank[0x3700u + (unsigned)i];
+            int  live = 0, k;
+            if (side ? (ex > cam + 255L + wing) : (ex < cam - wing)) { break; }
+            for (k = 0; k < 16; ++k) { if (frame->obj_0100[k] == (uint8_t)i) { live = 1; } }
+            if (live) { continue; }
+            n += wide_ghost_entry(frame, bank0a, bank0a_len, cam, zone_bank[0x3600u + (unsigned)i],
+                                  zone_bank[0x3700u + (unsigned)i], zone_bank[0x3800u + (unsigned)i],
+                                  zone_bank[0x3900u + (unsigned)i], out + n, max - n);
+        }
+    }
+    /* The zone stream ($BA00-$BAC0, LD7CC): 64 entries, gated by $0140 (0 =
+     * taken for good), z4d past the right edge, z4c at the left. */
+    for (side = 0; side < 2; ++side) {
+        int i = side ? (int)frame->z4d_tile_up : (int)frame->z4c_tile_down - 1;
+        for (; i >= 0 && i < 64; i += side ? 1 : -1) {
+            long ex = (long)zone_bank[0x3A00u + (unsigned)i] * 256L + zone_bank[0x3A40u + (unsigned)i];
+            int  live = 0, k;
+            if (side ? (ex > cam + 255L + wing) : (ex < cam - wing)) { break; }
+            if (i >= 32 || *mm2_spawn_gate_0140((MM2FrameState *)frame, (uint8_t)i) == 0u) { continue; }
+            for (k = 0; k < 16; ++k) { if (frame->obj_0130[k] == (uint8_t)i) { live = 1; } }
+            if (live) { continue; }
+            n += wide_ghost_entry(frame, bank0a, bank0a_len, cam, zone_bank[0x3A00u + (unsigned)i],
+                                  zone_bank[0x3A40u + (unsigned)i], zone_bank[0x3A80u + (unsigned)i],
+                                  zone_bank[0x3AC0u + (unsigned)i], out + n, max - n);
+        }
+    }
+    return n;
 }
 
 /* ---------------------------------------------------------------------------
@@ -4670,6 +4891,14 @@ uint8_t mm2_facing_dist_lefee(MM2FrameState *frame, uint8_t slot)
     /* and #$BF: clear bit6 (facing-right) */
     MM2_OFLAGS(frame, slot) &= 0xBFu;
 
+    /* Port (WIDE SPAWN): the object's 16-bit X, so one in a wing faces and
+     * measures true (the distance capped at $FF). */
+    if (frame->port_wide_spawn != 0u) {
+        long d = wide_relx(frame, slot) - (long)frame->z2d_player_rel_x;
+        if (d < 0L) { MM2_OFLAGS(frame, slot) |= 0x40u; }
+        return wide_sat(d);
+    }
+
     /* sec; lda $2E; sbc $2D → diff = z2e_obj_rel_x - z2d_player_rel_x */
     if (frame->z2e_obj_rel_x >= frame->z2d_player_rel_x) {
         /* bcs: no borrow → object is left of (or at) player */
@@ -5022,6 +5251,12 @@ void mm2_hazard_check_le55a(MM2FrameState *frame, MM2ResetNmiState *nmi,
     } else {
         abs_dx = (uint8_t)(frame->z2e_obj_rel_x - frame->z2d_player_rel_x);
     }
+    /* WIDE SPAWN: an object in a wing would alias onto (or wrap away from)
+     * the player in 8 bits -- measure with the pages, capped at $FF. */
+    if (frame->port_wide_spawn != 0u) {
+        long d = mm2_wide_dx(frame, sec ? (uint8_t)(16u + slot) : slot);
+        abs_dx = (uint8_t)(d > 0xFFL ? 0xFFu : (unsigned)d);
+    }
     tbl_y = sec ? frame->obj_06f0[slot]                 /* $06E0,x → $06F0,s */
                 : frame->obj_screen_x_06e0[slot];       /* ldy $06E0,x */
     if (abs_dx >= k_ld4e4_width[tbl_y]) {
@@ -5197,6 +5432,7 @@ static int le5ec_foreign(MM2FrameState *frame, MM2ResetNmiState *nmi, uint8_t sl
         idx = (uint8_t)(k_ld4df_hitbox_base[f->htype] + obj_sx);
         dx  = (frame->z2e_obj_rel_x >= f->sx) ? (uint8_t)(frame->z2e_obj_rel_x - f->sx)
                                                : (uint8_t)(f->sx - frame->z2e_obj_rel_x);
+        if (frame->port_wide_spawn != 0u) { dx = wide_sat(wide_relx(frame, slot) - (long)f->sx); }
         if (dx >= k_ld4e4_width[idx]) { continue; }
         dy  = (obj_y >= f->y) ? (uint8_t)(obj_y - f->y) : (uint8_t)(f->y - obj_y);
         if (dy >= k_ld584_height[idx]) { continue; }
@@ -5292,6 +5528,9 @@ uint8_t mm2_wall_check_le5ec(MM2FrameState *frame, MM2ResetNmiState *nmi,
         dx  = (frame->z2e_obj_rel_x >= frame->obj_screen_x_06e0[w])
             ? (uint8_t)(frame->z2e_obj_rel_x - frame->obj_screen_x_06e0[w])
             : (uint8_t)(frame->obj_screen_x_06e0[w] - frame->z2e_obj_rel_x);
+        if (frame->port_wide_spawn != 0u) {      /* the weapon is in the window */
+            dx = wide_sat(wide_relx(frame, slot) - (long)frame->obj_screen_x_06e0[w]);
+        }
         if (dx >= k_ld4e4_width[idx]) continue;              /* LE61E */
         dy  = (obj_y >= frame->obj_y_hi_04a0[w])
             ? (uint8_t)(obj_y - frame->obj_y_hi_04a0[w])
@@ -5685,8 +5924,14 @@ static bool mm2_object_step_lefb3_impl(MM2FrameState *frame, MM2ResetNmiState *n
         }
     }
 
-    /* LEFE8: lda $2F; bne LEF8C */
-    if (frame->z2f_lock != 0u) {
+    /* LEFE8: lda $2F; bne LEF8C.  Port (WIDE SPAWN): the window is the wide
+     * view, so the cull is on the 16-bit z2f:z2e against the wings. */
+    if (frame->port_wide_spawn != 0u
+            ? ((long)(int16_t)(uint16_t)(((uint16_t)frame->z2f_lock << 8) | frame->z2e_obj_rel_x)
+                   < -(long)frame->port_wide_spawn ||
+               (long)(int16_t)(uint16_t)(((uint16_t)frame->z2f_lock << 8) | frame->z2e_obj_rel_x)
+                   >= 256L + (long)frame->port_wide_spawn)
+            : frame->z2f_lock != 0u) {
         /* LEF8C: lsr $0420,x; LEF8F: registry clear (secondary only).
          * ROM X selects the set (X<16 set A, X>=16 set B). lefb3 is invoked by
          * L925B enemy handlers (set B), so clear the byte the current
@@ -6021,6 +6266,15 @@ void mm2_div16_lc874(uint8_t div_lo,    uint8_t div_hi,
  */
 uint8_t mm2_hitbox_scan_lcba2(const MM2FrameState *frame, uint8_t z08, uint8_t z0a)
 {
+    return mm2_hitbox_scan_lcba2_pg(frame, z08, 0x100u, z0a);
+}
+
+/* LCBA2 with the probe's X page ($09, which the ROM loads but never reads
+ * here).  Port (WIDE SPAWN): a hitbox's owner can be live a page away from
+ * the probe, where its masked X still matches, so it must be on the probe's
+ * page too.  page 0x100: unknown (no test). */
+uint8_t mm2_hitbox_scan_lcba2_pg(const MM2FrameState *frame, uint8_t z08, unsigned page, uint8_t z0a)
+{
     int8_t y;
 
     if (frame == NULL) { return 0u; }
@@ -6033,6 +6287,10 @@ uint8_t mm2_hitbox_scan_lcba2(const MM2FrameState *frame, uint8_t z08, uint8_t z
          * not the player X (the boss wall check passes its own probe). */
         if ((frame->obj_hitbox_mask_0610[x] & z08) !=
              frame->obj_hitbox_x_cmp_0650[x]) {
+            continue;
+        }
+        if (frame->port_wide_spawn != 0u && page < 0x100u &&
+            frame->obj_2_x_page_0450[x & 15u] != page) {
             continue;
         }
         /* LDA $0A; AND $0630,X; CMP $0670,X — $0A is the caller's PROBE y. */
@@ -6210,8 +6468,12 @@ void mm2_aim_velocity_lf197(MM2FrameState *frame, uint8_t slot,
     /* Step 1: dx = player_rel_x - obj_rel_x; |dx| and facing */
     {
         uint8_t dx_raw;
-        /* SEC; LDA $2D; SBC $2E */
-        if (frame->z2d_player_rel_x >= frame->z2e_obj_rel_x) {
+        /* SEC; LDA $2D; SBC $2E.  Port (WIDE SPAWN): 16-bit, capped. */
+        if (frame->port_wide_spawn != 0u) {
+            long d = (long)frame->z2d_player_rel_x - wide_relx(frame, slot);
+            dx_raw     = wide_sat(d);
+            face_right = (uint8_t)(d >= 0L);
+        } else if (frame->z2d_player_rel_x >= frame->z2e_obj_rel_x) {
             dx_raw    = (uint8_t)(frame->z2d_player_rel_x - frame->z2e_obj_rel_x);
             face_right = 1u;  /* Y=$40: obj is left of/equal player → face right */
         } else {
@@ -6346,7 +6608,7 @@ void mm2_y_collision_lf02c(MM2FrameState *frame, uint8_t slot,
     if (!use_tile) {
         /* ROM LF02C X<$0F: LCBA2 (entity) falls through to LCBC3's tile probe on
          * no entity match — else a floor/ceiling tile is never seen. */
-        z00 = mm2_hitbox_scan_lcba2(frame, z08, z0a);
+        z00 = mm2_hitbox_scan_lcba2_pg(frame, z08, z09, z0a);
         if (z00 == 0u) {
             z00 = mm2_wall_collision_lcbc3(frame, z08, z09, z0a, z0b, collision_bank_16k);
         }
@@ -6361,7 +6623,7 @@ void mm2_y_collision_lf02c(MM2FrameState *frame, uint8_t slot,
     z08 = (uint8_t)l16;
     z09 = (uint8_t)(x_page - (uint8_t)((l16 >> 8u) & 1u));
     if (!use_tile) {
-        z00 = mm2_hitbox_scan_lcba2(frame, z08, z0a);
+        z00 = mm2_hitbox_scan_lcba2_pg(frame, z08, z09, z0a);
         if (z00 == 0u) {
             z00 = mm2_wall_collision_lcbc3(frame, z08, z09, z0a, z0b, collision_bank_16k);
         }
@@ -6448,7 +6710,7 @@ void mm2_xy_collision_lf0cf(MM2FrameState *frame, uint8_t slot,
         /* ROM LF0CF X<$0F path: LCBA2 (entity scan) falls through to LCBC3's
          * tile probe on no entity match — else a horizontal wall (a tile, not
          * an entity) is never seen (e.g. Item-2 flying through a wall). */
-        z00 = mm2_hitbox_scan_lcba2(frame, z08, z0a);
+        z00 = mm2_hitbox_scan_lcba2_pg(frame, z08, z09, z0a);
         if (z00 == 0u) {
             z00 = mm2_wall_collision_lcbc3(frame, z08, z09, z0a, z0b, collision_bank_16k);
         }
@@ -7194,6 +7456,10 @@ void mm2_spawn_type06_wave_l99a5(MM2FrameState *frame,
          *   sec; lda x_hi; sbc z1f; lda src_page; sbc z20; beq keep_hp */
         hi_diff = (uint8_t)(src_page - frame->z20_scroll_x_hi
                             - ((x_hi < frame->z1f_scroll_x_lo) ? 1u : 0u));
+        if (frame->port_wide_spawn != 0u) {      /* Port (WIDE SPAWN) */
+            long r = (((long)(src_page) * 256L + (long)(x_hi)) - ((long)frame->z20_scroll_x_hi * 256L + frame->z1f_scroll_x_lo));
+            hi_diff = (uint8_t)(r < -(long)frame->port_wide_spawn || r >= 256L + (long)frame->port_wide_spawn);
+        }
         if (hi_diff != 0u) {
             frame->obj_hp_0430[spawn] = 0u;
         }
@@ -10437,6 +10703,58 @@ void mm2_sec_obj_zone_init_ld7cc(MM2FrameState *frame, MM2ResetNmiState *nmi,
     frame->obj_06d0[slot]      = *mm2_spawn_gate_0140(frame, type_y);
 }
 
+/* WIDE SPAWN's LD658 (port, docs/WIDESCREEN_PLAN.md §5): the same walk over
+ * the same tables with the same cursors, against edges moved out by
+ * frame->port_wide_spawn -- the right edge cam + 255 + w, the left cam - w.
+ * Compares are 16-bit (the ROM's are 16-bit too, as page:x pairs); a left
+ * edge below 0 simply admits every entry.  Only called when the mode is on,
+ * so the ROM path below is untouched. */
+static void mm2_scroll_update_wide(MM2FrameState *frame, MM2ResetNmiState *nmi,
+                                   const MM2GameFrameCallbacks *cbs,
+                                   const uint8_t *zb)
+{
+    long cam   = (long)frame->z20_scroll_x_hi * 256L + frame->z1f_scroll_x_lo;
+    long right = cam + 255L + frame->port_wide_spawn;
+    long left  = cam - (long)frame->port_wide_spawn;
+    uint8_t i;
+#define E1(k) ((long)zb[0x3600u + (k)] * 256L + zb[0x3700u + (k)])   /* $B600/$B700 */
+#define E2(k) ((long)zb[0x3A00u + (k)] * 256L + zb[0x3A40u + (k)])   /* $BA00/$BA40 */
+
+    if (frame->z42_facing_latch & 0x40u) {                  /* moving right */
+        for (i = frame->z49_tile_left; i != 0xFFu && E1(i) <= right; ++i) {
+            mm2_sec_obj_type_init_ld753(frame, i, zb);
+        }
+        frame->z49_tile_left = i;
+        for (i = frame->z48_tile_right; i != 0xFFu && E1(i) <= left; ++i) { }
+        frame->z48_tile_right = i;
+        for (i = frame->z4d_tile_up; i != 0xFFu && E2(i) <= right; ++i) {
+            if (i < 32u && *mm2_spawn_gate_0140(frame, i) != 0u) {
+                mm2_sec_obj_zone_init_ld7cc(frame, nmi, i, zb, cbs);
+            }
+        }
+        frame->z4d_tile_up = i;
+        for (i = frame->z4c_tile_down; i != 0xFFu && E2(i) <= left; ++i) { }
+        frame->z4c_tile_down = i;
+    } else {                                                /* moving left */
+        for (i = frame->z48_tile_right; i != 0u && E1(i - 1u) >= left; --i) {
+            mm2_sec_obj_type_init_ld753(frame, (uint8_t)(i - 1u), zb);
+            frame->z48_tile_right = (uint8_t)(i - 1u);
+        }
+        for (i = frame->z49_tile_left; i != 0u && E1(i - 1u) >= right; --i) { }
+        frame->z49_tile_left = i;
+        for (i = frame->z4c_tile_down; i != 0u && E2(i - 1u) >= left; --i) {
+            if ((i - 1u) < 32u && *mm2_spawn_gate_0140(frame, (uint8_t)(i - 1u)) != 0u) {
+                mm2_sec_obj_zone_init_ld7cc(frame, nmi, (uint8_t)(i - 1u), zb, cbs);
+            }
+            frame->z4c_tile_down = (uint8_t)(i - 1u);
+        }
+        for (i = frame->z4d_tile_up; i != 0u && E2(i - 1u) >= right; --i) { }
+        frame->z4d_tile_up = i;
+    }
+#undef E1
+#undef E2
+}
+
 /* ── LD658 ($D658, fixed bank): room tile-boundary streaming update ───────────
  * Switches to zone bank (z2a & 7), computes one-pixel-back 16-bit scroll ref,
  * then sweeps the four boundary tile counters:
@@ -10470,6 +10788,10 @@ void mm2_scroll_update_ld658(MM2FrameState *frame, MM2ResetNmiState *nmi,
     uint8_t gate;
 
     if (frame == NULL || zone_bank_16k == NULL || zone_bank_len < 0x4000u) {
+        return;
+    }
+    if (frame->port_wide_spawn != 0u) {
+        mm2_scroll_update_wide(frame, nmi, cbs, zone_bank_16k);
         return;
     }
 

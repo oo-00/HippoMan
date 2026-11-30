@@ -694,9 +694,10 @@ static int shot(const uint8_t *rgba)
 static void present(SdlRomHost *h, const uint8_t *rgba)
 {
     const SDL_Rect vis = { 0, CROP_TOP, W, VIS_H };
+    const SDL_Rect dst = { h->view_x, 0, W, VIS_H };
     SDL_UpdateTexture(h->texture, NULL, rgba, W * 4);
     SDL_RenderClear(h->renderer);
-    SDL_RenderCopy(h->renderer, h->texture, &vis, NULL);
+    SDL_RenderCopy(h->renderer, h->texture, &vis, &dst);
     SDL_RenderPresent(h->renderer);
 }
 

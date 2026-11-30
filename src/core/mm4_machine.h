@@ -122,7 +122,48 @@ typedef struct Mm4Machine {
     uint8_t      ga_slot[2];          /* the drops' slots, and */
     uint8_t      ga_exit_slot;        /* ... the exit's (the teleporter, type $B3) */
     uint8_t      ga_chr;              /* ... 1: the items' tile $8B queued back (ga_draw) */
+    /* WIDE SPAWN (docs/WIDESCREEN_PLAN.md §5): the host's request, the wing
+     * width (72) or 0, written any time; the engine latches it into
+     * wide_spawn at each stage start (stage_start, mm4_game.c: the slots
+     * just cleared, a death's restart too).  0 is the ROM exactly. */
+    uint8_t      wide_spawn_req;
+    uint8_t      wide_spawn;
+    int16_t      wide_sx;             /* ... the slot being drawn's 16-bit screen X (render_slot) */
 } Mm4Machine;
+
+/* WIDE SPAWN: how far past the 256 window's left / right edge the live
+ * view reaches this frame -- wide_spawn, cut at the horizontal room's ends
+ * ($F9 - $2E .. + $2D) and 0 in a vertical or one-screen room (the wings
+ * black there, as mm4_wide.c draws them). */
+static inline void mm4_wide_edges(const Mm4Machine *m, long *wl, long *wr)
+{
+    const uint8_t *r = m->ram;
+    long cam, first, end;
+    *wl = *wr = 0L;
+    if (m->wide_spawn == 0u) { return; }
+    if ((r[0x2B] & 0xC0u) || ((r[0x2B] & 0x10u) && r[0x2D] == 0u)) { return; }
+    cam   = (long)r[0xF9] * 256L + r[0xFC];
+    first = (long)(uint8_t)(r[0xF9] - r[0x2E]) * 256L;
+    end   = first + ((long)r[0x2D] + 1L) * 256L;
+    *wl = cam - first;
+    *wr = end - (cam + 256L);
+    if (*wl > (long)m->wide_spawn) { *wl = m->wide_spawn; }
+    if (*wr > (long)m->wide_spawn) { *wr = m->wide_spawn; }
+    if (*wl < 0L) { *wl = 0L; }
+    if (*wr < 0L) { *wr = 0L; }
+}
+
+/* WIDE SPAWN: an 8-bit |dx| the ROM takes from a 16-bit difference (lo,
+ * hi as its SBCs leave them), capped at $FF when the true distance is
+ * more -- what a wing object 256+ px off would alias to. */
+static inline uint8_t mm4_wide_cap(const Mm4Machine *m, unsigned lo, unsigned hi, uint8_t a)
+{
+    if (m->wide_spawn != 0u) {
+        int d = (int)(int16_t)(uint16_t)(((hi & 0xFFu) << 8) | (lo & 0xFFu));
+        if (d > 255 || d < -255) { return 0xFFu; }
+    }
+    return a;
+}
 
 /* Why a Mega Game run (m->mega) came back. */
 enum { MM4_MEGA_NONE, MM4_MEGA_WON, MM4_MEGA_QUIT, MM4_MEGA_ENDING };

@@ -42,6 +42,8 @@ typedef struct SdlRomHost {
     int           boot;            /* the start-up screen: no game can run yet */
     SDL_Renderer *renderer;        /* NULL: headless (no screen; files still taken) */
     SDL_Texture  *texture;         /* 256x240 RGBA32, streaming */
+    int           view_x;          /* where the 256 picture sits in the renderer's
+                                    * logical width: 0, or the widescreen wing */
 } SdlRomHost;
 
 /* The screen, until BACK (or QUIT).  bg: the 256x240 RGBA picture to dim

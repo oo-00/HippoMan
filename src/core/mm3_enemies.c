@@ -85,6 +85,18 @@ void mm3_spawn(Mm3Machine *m)
     R(z02) = (uint8_t)r;
     R(z01) = R(0xF9u);
     R(0x03u) = (uint8_t)(R(0xF9u) + (r >> 8));
+    if (m->wide_spawn != 0u) {                         /* WIDE SPAWN: the view's edges (16-bit, the room's) */
+        long cam = (long)R(0xF9u) * 256L + R(zscreen_xcoord_undo), lo, hi, l, rr;
+        mm3_wide_window(m, &lo, &hi);
+        l  = cam + lo;
+        rr = cam + hi - 1L;
+        if (l < 0L) { l = 0L; }
+        if (rr > 0xFFFFL) { rr = 0xFFFFL; }
+        R(z00) = (uint8_t)l;
+        R(z01) = (uint8_t)(l >> 8);
+        R(z02) = (uint8_t)rr;
+        R(0x03u) = (uint8_t)(rr >> 8);
+    }
     if (R(0x2Eu) & 1u) {                              /* @9C4F: moving right */
         while (at_or_before(m, T_SPAWN_SCR, R(0x9Eu), R(0x03u), R(z02))) {
             spawn_one(m, R(0x9Eu));

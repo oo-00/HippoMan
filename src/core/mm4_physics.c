@@ -963,7 +963,7 @@ uint8_t mm4_dist_x(Mm4Machine *m, uint8_t x, int *c)
     unsigned lo = (unsigned)R(O_X) - R(O_X + x);
     unsigned hi = (unsigned)R(O_XHI) - R(O_XHI + x) - ((lo >> 8) & 1u);
     *c = hi <= 0xFFu;
-    return *c ? (uint8_t)lo : (uint8_t)(((uint8_t)lo ^ 0xFFu) + 1u);
+    return mm4_wide_cap(m, lo, hi, *c ? (uint8_t)lo : (uint8_t)(((uint8_t)lo ^ 0xFFu) + 1u));
 }
 
 int mm4_player_touch(Mm4Machine *m, uint8_t x)
@@ -1026,6 +1026,7 @@ static uint8_t aim_at(Mm4Machine *m, uint8_t x)
     hi = (unsigned)R(0x02) - R(O_XHI + x) - ((lo >> 8) & 1u);
     a = (uint8_t)lo;
     if (hi > 0xFFu) { a = (uint8_t)((a ^ 0xFFu) + 1u); y = (uint8_t)(y + 2u); }
+    a = mm4_wide_cap(m, lo, hi, a);                    /* WIDE SPAWN */
     R(0x01) = a;
     if (a < R(0x00)) {
         R(0x01) = R(0x00);

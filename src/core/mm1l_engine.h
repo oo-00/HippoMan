@@ -144,6 +144,10 @@ void    mm1l_shoot_with_255fraction_speed(Mm1lMachine *m, uint8_t x, int c);    
 void    mm1l_special_blockset_fragment(Mm1lMachine *m, uint8_t x, uint8_t y);  /* 7:F7E2 (mm1l_weapons.c) */
 void    mm1l_super_arm_collision_common(Mm1lMachine *m, uint8_t x);            /* 5:A335 (mm1l_weapons.c) */
 
+/* ---- wide spawn (m->wide_spawn, mm1l_machine.h; mm1l_objects.c): 0 never asks ---- */
+long    mm1l_wide_sx(const Mm1lMachine *m, uint8_t x);    /* slot x's X less the camera's, 16-bit */
+int     mm1l_wide_off(const Mm1lMachine *m, uint8_t x);   /* ... outside [-W, 256 + W): deleted */
+
 /* ---- mm1l_player.c: Mega Man (5:94A8-987B) ---- */
 void    mm1l_megaman_on_stage(Mm1lMachine *m);            /* 5:94A8 */
 void    mm1l_change_direction(Mm1lMachine *m);            /* 5:987B */

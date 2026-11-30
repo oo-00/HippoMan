@@ -124,6 +124,18 @@ static void spill_slot(Mm6Machine *m, uint8_t x, uint8_t a)
     spill_frame(&k, h, x0, y0, f8d, tl, of, 0u, n);
 }
 
+/* Wide spawn: slot x is in a wing (16-bit screen X from $57:$F7 in
+ * [-160, 0) or [256, 416), as mm6_wide.c's sprites() draws it): the wings
+ * draw it, not the centre at its 8-bit X.  0 with the mode off. */
+static int wide_hidden(const Mm6Machine *m, uint8_t x)
+{
+    int sx;
+    if (m->wide_spawn == 0u || x == 0u) { return 0; }
+    sx = (int16_t)(uint16_t)((((unsigned)R(0x046Fu + x) << 8) | R(0x0486u + x)) -
+                             (((unsigned)R(0x57) << 8) | R(0xF7)));
+    return (sx >= -160 && sx < 0) || (sx >= 256 && sx < 256 + 160);
+}
+
 /* $E1DD's loop on from order index i (the slots the ROM's left undrawn). */
 static void spill_slots(Mm6Machine *m, int i)
 {
@@ -133,7 +145,7 @@ static void spill_slots(Mm6Machine *m, int i)
         if (R(0x03A0u + x) == 0u || (R(0x03B7u + x) & 2u)) { continue; }
         if ((R(0x03B7u + x) & 1u) || R(0x04B4u + x) != 0u) { continue; }
         a = (uint8_t)(R(0x0486u + x) - R(0xF7));
-        if (a >= 4u) { spill_slot(m, x, a); }
+        if (a >= 4u && !wide_hidden(m, x)) { spill_slot(m, x, a); }
     }
 }
 
@@ -304,7 +316,7 @@ void mm6_draw_sprites_from(Mm6Machine *m, Mm6Regs *r)
             }
             if (!(R(0x03B7u + x) & 1u) && R(0x04B4u + x) == 0u) {
                 a = (uint8_t)(R(0x0486u + x) - R(0xF7));
-                if (a >= 4u) {
+                if (a >= 4u && !wide_hidden(m, x)) {      /* (wide spawn: a wing's not at its 8-bit X) */
                     R(0x00) = a;
                     y = draw_slot(m, x);
                     if (R(0x8C) == 0u) {              /* $E283: OAM full */
@@ -412,15 +424,37 @@ void mm6_place_rel(Mm6Machine *m, uint8_t x, uint8_t y, uint8_t a, int facing)
     }
 }
 
+void mm6_wide_window(const Mm6Machine *m, int *lo, int *hi)
+{
+    int w = m->wide_spawn, rlo, rhi;
+    rlo = (R(0x71) & 2u) ? -0x10000 : -(int)R(0x56);                     /* the room's ends from the camera */
+    rhi = (R(0x71) & 1u) ? 0x10000 : (R(0x56) == 0u ? 256 : 512 - (int)R(0x56));
+    *lo = rlo > -w ? rlo : -w;
+    if (*lo >= 0) { *lo = 4; }                        /* (closed at the camera: $E485's) */
+    *hi = rhi < 256 + w ? rhi : 256 + w;
+}
+
+int mm6_wide_off(const Mm6Machine *m, uint8_t x)
+{
+    int lo, hi, sx;
+    if (m->wide_spawn == 0u || x == 0u || x > 0x15u) { return -1; }   /* (not Mega Man, not the screen object) */
+    mm6_wide_window(m, &lo, &hi);
+    sx = (int16_t)(uint16_t)((((unsigned)R(0x046Fu + x) << 8) | R(0x0486u + x)) -
+                             (((unsigned)R(0x57) << 8) | R(0x56)));
+    return sx < lo || sx >= hi;
+}
+
 int mm6_offscreen(Mm6Machine *m, uint8_t x, uint8_t *a)
 {
     unsigned s;
+    int w;
     *a = R(0x04CBu + x);
     if (*a >= 0xF8u) { return 1; }
     *a = R(0x04B4u + x);
     if (*a != 0u) { return 1; }
     s = (unsigned)R(0x0486u + x) - R(0x56);
     *a = (uint8_t)(R(0x046Fu + x) - R(0x57) - (s > 0xFFu));
+    if ((w = mm6_wide_off(m, x)) >= 0) { return w; }  /* (wide spawn; A as the ROM's) */
     if (*a != 0u) { return 1; }
     return (uint8_t)s < 4u;
 }
@@ -493,6 +527,7 @@ void mm6_objects_reset(Mm6Machine *m, Mm6Regs *r)
     }
     R(0x0649) = 0u;
     R(0x064A) = 0u;
+    m->wide_spawn = m->wide_spawn_req;                /* (wide spawn: latched, nothing live) */
     r->a = 0u;
     r->x = 0xFFu;
 }

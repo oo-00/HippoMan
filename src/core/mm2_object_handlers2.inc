@@ -1298,7 +1298,10 @@ bool mm2_type36_update_lab89(MM2FrameState *frame, MM2ResetNmiState *nmi,
 {
     if (frame == NULL || nmi == NULL) return false;
 
-    if (frame->z2d_player_rel_x < frame->z2e_obj_rel_x) {
+    /* Port (WIDE SPAWN): the 16-bit X, so one in a wing is not aliased. */
+    if (frame->port_wide_spawn != 0u
+            ? (long)frame->z2d_player_rel_x < (((long)(frame->obj_2_x_page_0450[slot]) * 256L + (long)(frame->obj_2_x_hi_0470[slot])) - ((long)frame->z20_scroll_x_hi * 256L + frame->z1f_scroll_x_lo))
+            : frame->z2d_player_rel_x < frame->z2e_obj_rel_x) {
         frame->z40_dispatch_flag = 0x01u;
         frame->zaf_dispatch_aux = 0x00u;
         frame->z4f_dispatch_lo = 0xA3u;

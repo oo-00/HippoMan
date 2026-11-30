@@ -149,6 +149,18 @@ static void spawn_entry(Mm5Machine *m, uint8_t y)
     spawn_instance(m);
 }
 
+/* WIDE SPAWN: entry y an effect (a palette, the CHR banks) not yet in the
+ * ROM's window [cam, cam + 255]: it waits for the stock edge (the cursor
+ * held there), so the stage's look changes where the ROM changes it. */
+static int wide_effect_held(Mm5Machine *m, uint8_t y)
+{
+    long cam, ex;
+    if (m->wide_spawn == 0u || RD(L_ID + y) < 0xC0u) { return 0; }
+    cam = (long)R(0xF9) * 256L + R(0xFC);
+    ex  = (long)RD(L_XHI + y) * 256L + RD(L_XLO + y);
+    return ex < cam || ex > cam + 0xFFL;
+}
+
 void mm5_spawner(Mm5Machine *m)
 {
     unsigned s;
@@ -158,12 +170,25 @@ void mm5_spawner(Mm5Machine *m)
     R(0x04) = (uint8_t)s;
     R(0x03) = R(0xF9);
     R(0x05) = (uint8_t)(R(0xF9) + (s >> 8));
+    if (m->wide_spawn != 0u) {                         /* WIDE SPAWN: the view's edges (16-bit, the room's) */
+        long cam = (long)R(0xF9) * 256L + R(0xFC), lo, hi, l, r;
+        mm5_wide_window(m, &lo, &hi);
+        l = cam + lo;
+        r = cam + hi - 1L;
+        if (l < 0L) { l = 0L; }
+        if (r > 0xFFFFL) { r = 0xFFFFL; }
+        R(0x02) = (uint8_t)l;
+        R(0x03) = (uint8_t)(l >> 8);
+        R(0x04) = (uint8_t)r;
+        R(0x05) = (uint8_t)(r >> 8);
+    }
     if (!(R(0xAC) & 1u)) {
         for (;;) {                                     /* $1B98A1: to the left */
             y = R(0xAE);
             if (y == 0u) { break; }
             if (RD(L_XHI - 1u + y) < R(0x03)) { break; }
             if (RD(L_XHI - 1u + y) == R(0x03) && RD(L_XLO - 1u + y) < R(0x02)) { break; }
+            if (wide_effect_held(m, (uint8_t)(y - 1u))) { break; }
             spawn_entry(m, (uint8_t)(y - 1u));
             if (--R(0xAE) == 0u) { break; }
         }
@@ -181,6 +206,7 @@ void mm5_spawner(Mm5Machine *m)
         y = R(0xAD);
         if (R(0x05) < RD(L_XHI + y)) { break; }
         if (R(0x05) == RD(L_XHI + y) && R(0x04) < RD(L_XLO + y)) { break; }
+        if (wide_effect_held(m, y)) { break; }
         spawn_entry(m, y);
         if (++R(0xAD) == 0u) { break; }
     }
@@ -395,7 +421,8 @@ uint8_t mm5_distance_to_player(Mm5Machine *m, uint8_t x, int *c)
     unsigned b = O(MM5_O_XLO, 0u) < O(MM5_O_XLO, x);
     *c = (unsigned)O(MM5_O_XHI, 0u) >= (unsigned)O(MM5_O_XHI, x) + b;
     if (!*c) { a = (uint8_t)((a ^ 0xFFu) + 1u); }
-    return a;
+    return mm5_wide_dist(m, a, ((long)O(MM5_O_XHI, 0u) * 256L + O(MM5_O_XLO, 0u)) -
+                               ((long)O(MM5_O_XHI, x) * 256L + O(MM5_O_XLO, x)));   /* (WIDE SPAWN: capped) */
 }
 
 /* $FEC76: |Mega Man's Y - slot x's|; *c the carry (he is below it). */
@@ -427,6 +454,8 @@ uint8_t mm5_angle_from(Mm5Machine *m, uint8_t x, uint8_t y)
     a = (uint8_t)(R(0x01) - O(MM5_O_XLO, x));
     c = (unsigned)R(0x02) >= (unsigned)O(MM5_O_XHI, x) + b;
     if (!c) { a = (uint8_t)((a ^ 0xFFu) + 1u); k = (uint8_t)(k + 2u); }
+    a = mm5_wide_dist(m, a, ((long)R(0x02) * 256L + R(0x01)) -
+                            ((long)O(MM5_O_XHI, x) * 256L + O(MM5_O_XLO, x)));   /* (WIDE SPAWN: capped) */
     R(0x01) = a;
     if (a < R(0x00)) {
         R(0x01) = R(0x00);

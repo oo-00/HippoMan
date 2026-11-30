@@ -137,8 +137,12 @@ static int check_enemies_collision(Mm1lMachine *m)
         mm1l_objects_screen_moving_done(m);
         x = R(Z_OBJ_RAM_INDEX);
     }
-    s = (unsigned)R(A_OBJ_X + x) - R(Z_SCREEN_X);
-    if ((uint8_t)(R(A_OBJ_SCREEN + x) - R(Z_SCREEN) - ((s >> 8) & 1u)) != 0u) { return delete_objects(m); }
+    if (m->wide_spawn) {                               /* (wide spawn: off the view's [-W, 256 + W)) */
+        if (mm1l_wide_off(m, x)) { return delete_objects(m); }
+    } else {
+        s = (unsigned)R(A_OBJ_X + x) - R(Z_SCREEN_X);
+        if ((uint8_t)(R(A_OBJ_SCREEN + x) - R(Z_SCREEN) - ((s >> 8) & 1u)) != 0u) { return delete_objects(m); }
+    }
     if (R(A_OBJ_FROZEN + x) != 0u) { return 0; }
     if ((R(A_OBJ_FLAG + x) & (F_COLLIDE_MAP | F_TEMPORARY)) == 0u) {
         if (mm1l_objects_run_ycoord(m, x)) { return delete_objects(m); }

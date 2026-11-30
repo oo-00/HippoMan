@@ -152,6 +152,7 @@ static void stage_start(Mm5Machine *m)
     ++R(0x1B);
     mm5_clear_oam(m, 0u);
     mm5_clear_slots(m);
+    m->wide_spawn = m->wide_spawn_req;                 /* (WIDE SPAWN latched: no object out) */
     mm5_reset_vars(m);
     mm5_wait(m, 1u);
     mm5_render_off(m);

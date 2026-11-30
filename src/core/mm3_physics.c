@@ -366,7 +366,8 @@ static int dist_x(Mm3Machine *m, uint8_t y)
     uint8_t a = (uint8_t)lo;
     int c = hi <= 0xFFu;
     if (!c) { a = (uint8_t)((a ^ 0xFFu) + 1u); }
-    R(0x10u) = a;
+    R(0x10u) = mm3_wide_dist(m, a, ((long)R(O_XSCR) * 256L + R(O_X)) -
+                                   ((long)R(O_XSCR + y) * 256L + R(O_X + y)));   /* (WIDE SPAWN: capped) */
     return c;
 }
 
@@ -749,7 +750,9 @@ uint8_t mm3_dist_x(Mm3Machine *m, uint8_t x, int *c)          /* LF8C2 */
     unsigned lo = (unsigned)R(O_X) - R(O_X + x);
     unsigned hi = (unsigned)R(O_XSCR) - R(O_XSCR + x) - ((lo >> 8) & 1u);
     *c = hi <= 0xFFu;                                 /* he is to the right */
-    return *c ? (uint8_t)lo : (uint8_t)(((uint8_t)lo ^ 0xFFu) + 1u);
+    return mm3_wide_dist(m, *c ? (uint8_t)lo : (uint8_t)(((uint8_t)lo ^ 0xFFu) + 1u),
+                         ((long)R(O_XSCR) * 256L + R(O_X)) -
+                         ((long)R(O_XSCR + x) * 256L + R(O_X + x)));   /* (WIDE SPAWN: capped) */
 }
 
 #define T_TOUCH_H  0xFB3Bu       /* the hitboxes' half heights and widths against Mega Man */
@@ -770,6 +773,8 @@ int mm3_player_touch(Mm3Machine *m, uint8_t x)                 /* LFAE2 */
     hi = (unsigned)R(O_XSCR) - R(O_XSCR + x) - ((lo >> 8) & 1u);
     a = (uint8_t)lo;
     if (hi > 0xFFu) { a = (uint8_t)((a ^ 0xFFu) + 1u); }
+    a = mm3_wide_dist(m, a, ((long)R(O_XSCR) * 256L + R(O_X)) -
+                            ((long)R(O_XSCR + x) * 256L + R(O_X + x)));   /* (WIDE SPAWN: capped) */
     if (a >= RD(T_TOUCH_W + y)) { return 1; }
     lo = (unsigned)R(O_Y) - R(O_Y + x);
     a = (uint8_t)lo;
@@ -784,6 +789,8 @@ static int shot_box(Mm3Machine *m, uint8_t x)                  /* LFBD2 */
     unsigned hi = (unsigned)R(z01) - R(O_XSCR + x) - ((lo >> 8) & 1u);
     a = (uint8_t)lo;
     if (hi > 0xFFu) { a = (uint8_t)((a ^ 0xFFu) + 1u); }
+    a = mm3_wide_dist(m, a, ((long)R(z01) * 256L + R(z00)) -
+                            ((long)R(O_XSCR + x) * 256L + R(O_X + x)));   /* (WIDE SPAWN: capped) */
     if (a >= RD(T_SHOT_W + y)) { return 1; }
     lo = (unsigned)R(z02) - R(O_Y + x);
     a = (uint8_t)lo;
